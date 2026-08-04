@@ -219,15 +219,29 @@ function startAIRegionSelection() {
   let dragging = false;
   let suppressClick = false;
 
-  overlay.style.cssText = 'position:fixed;z-index:1000001;border:3px solid #7657e8;border-radius:8px;background:rgba(118,87,232,.08);pointer-events:none;display:none;box-sizing:border-box;';
-  label.style.cssText = 'position:fixed;z-index:1000002;padding:5px 9px;border-radius:5px;background:#7657e8;color:#fff;font:500 12px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;pointer-events:none;display:none;';
+  // 框选期间禁止网页原生拖选文字
+  const htmlEl = document.documentElement;
+  const bodyEl = document.body;
+  const prevHtmlUserSelect = htmlEl.style.userSelect;
+  const prevBodyUserSelect = bodyEl.style.userSelect;
+  const prevHtmlWebkitUserSelect = (htmlEl.style as CSSStyleDeclaration & { webkitUserSelect?: string }).webkitUserSelect;
+  const prevBodyWebkitUserSelect = (bodyEl.style as CSSStyleDeclaration & { webkitUserSelect?: string }).webkitUserSelect;
+  htmlEl.style.userSelect = 'none';
+  bodyEl.style.userSelect = 'none';
+  (htmlEl.style as CSSStyleDeclaration & { webkitUserSelect?: string }).webkitUserSelect = 'none';
+  (bodyEl.style as CSSStyleDeclaration & { webkitUserSelect?: string }).webkitUserSelect = 'none';
+  document.body.style.cursor = 'crosshair';
+
+  const clearNativeSelection = () => {
+    const selection = window.getSelection();
+    if (selection && selection.rangeCount > 0) selection.removeAllRanges();
+  };
+
+  overlay.style.cssText = 'position:fixed;z-index:1000001;border:3px solid #0f6b72;border-radius:8px;background:rgba(15,107,114,.1);pointer-events:none;display:none;box-sizing:border-box;';
+  label.style.cssText = 'position:fixed;z-index:1000002;padding:5px 9px;border-radius:5px;background:#0f6b72;color:#fff;font:500 12px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;pointer-events:none;display:none;';
   tip.textContent = '单击模块或拖动画框补填；完成后可继续框选，按 Esc 结束';
   tip.style.cssText = 'position:fixed;top:18px;left:50%;transform:translateX(-50%);z-index:1000003;padding:10px 16px;border-radius:8px;background:rgba(12,46,50,.92);color:#fff;font:500 13px "Segoe UI Variable","PingFang SC","Microsoft YaHei UI",sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.2);pointer-events:none;';
   document.body.append(overlay, label, tip);
-
-  overlay.style.borderColor = '#0f6b72';
-  overlay.style.background = 'rgba(15,107,114,.1)';
-  label.style.background = '#0f6b72';
 
   const updateOverlay = () => {
     if (!selectedRegion) return;
@@ -248,6 +262,8 @@ function startAIRegionSelection() {
       const distance = Math.hypot(event.clientX - dragStart.x, event.clientY - dragStart.y);
       if (distance >= 8) dragging = true;
       if (dragging) {
+        event.preventDefault();
+        clearNativeSelection();
         selectedRegion = null;
         const left = Math.min(dragStart.x, event.clientX);
         const top = Math.min(dragStart.y, event.clientY);
@@ -276,21 +292,51 @@ function startAIRegionSelection() {
     updateOverlay();
   };
 
+  const restorePageInteraction = () => {
+    htmlEl.style.userSelect = prevHtmlUserSelect;
+    bodyEl.style.userSelect = prevBodyUserSelect;
+    (htmlEl.style as CSSStyleDeclaration & { webkitUserSelect?: string }).webkitUserSelect =
+      prevHtmlWebkitUserSelect || '';
+    (bodyEl.style as CSSStyleDeclaration & { webkitUserSelect?: string }).webkitUserSelect =
+      prevBodyWebkitUserSelect || '';
+    document.body.style.cursor = '';
+    clearNativeSelection();
+  };
+
   const cleanup = () => {
     document.removeEventListener('mousemove', handleMove, true);
     document.removeEventListener('mousedown', handleMouseDown, true);
     document.removeEventListener('mouseup', handleMouseUp, true);
     document.removeEventListener('click', handleClick, true);
     document.removeEventListener('keydown', handleKeyDown, true);
+    document.removeEventListener('selectstart', handleSelectStart, true);
+    document.removeEventListener('dragstart', handleSelectStart, true);
     window.removeEventListener('scroll', updateOverlay, true);
+    restorePageInteraction();
     overlay.remove();
     label.remove();
     tip.remove();
     aiRegionSelectionCleanup = null;
   };
 
+  const handleSelectStart = (event: Event) => {
+    event.preventDefault();
+  };
+
   const handleMouseDown = (event: MouseEvent) => {
     if (event.button !== 0) return;
+    // 阻止浏览器开始拖选文字
+    event.preventDefault();
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      (active.tagName === 'INPUT' ||
+        active.tagName === 'TEXTAREA' ||
+        active.isContentEditable)
+    ) {
+      active.blur();
+    }
+    clearNativeSelection();
     dragStart = { x: event.clientX, y: event.clientY };
     dragging = false;
   };
@@ -304,6 +350,7 @@ function startAIRegionSelection() {
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
+    clearNativeSelection();
     const left = Math.min(dragStart.x, event.clientX);
     const top = Math.min(dragStart.y, event.clientY);
     const width = Math.abs(event.clientX - dragStart.x);
@@ -348,6 +395,8 @@ function startAIRegionSelection() {
   document.addEventListener('mouseup', handleMouseUp, true);
   document.addEventListener('click', handleClick, true);
   document.addEventListener('keydown', handleKeyDown, true);
+  document.addEventListener('selectstart', handleSelectStart, true);
+  document.addEventListener('dragstart', handleSelectStart, true);
   window.addEventListener('scroll', updateOverlay, true);
 }
 
