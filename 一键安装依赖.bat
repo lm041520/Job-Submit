@@ -1,20 +1,38 @@
 @echo off
+setlocal
 cd /d "%~dp0"
+
 echo ========================================
-echo   Job Submit 一键安装与构建
+echo   Job Submit - Install and Build
 echo ========================================
 echo.
-echo 目录: %cd%
+echo Folder: %cd%
 echo.
-echo 正在启动安装程序，请稍候...
+echo Starting PowerShell installer...
 echo.
+echo Tip: If a window flashes and closes, right-click install.ps1
+echo      -^> Run with PowerShell
+echo.
+
+where powershell >nul 2>&1
+if errorlevel 1 (
+  echo [ERROR] PowerShell not found.
+  echo Please install PowerShell, then run:
+  echo   powershell -ExecutionPolicy Bypass -File "%~dp0install.ps1"
+  echo.
+  pause
+  exit /b 1
+)
 
 powershell -NoLogo -NoExit -ExecutionPolicy Bypass -File "%~dp0install.ps1"
 if errorlevel 1 (
   echo.
-  echo [错误] 无法启动 PowerShell 安装脚本。
-  echo 请确认本机已安装 PowerShell，或手动运行:
+  echo [ERROR] Failed to start install.ps1
+  echo Try:
   echo   powershell -ExecutionPolicy Bypass -File "%~dp0install.ps1"
   echo.
   pause
+  exit /b 1
 )
+
+endlocal
