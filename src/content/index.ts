@@ -128,6 +128,26 @@ function initializeDetection() {
   });
 }
 
+/** 仅在像网申/招聘表单的页面注入「AI 生成」，避免污染聊天、笔记等普通界面 */
+function isLikelyJobApplicationPage(): boolean {
+  const href = `${location.href} ${document.title}`.toLowerCase();
+  const urlHint =
+    /apply|application|career|campus|recruit|job|hire|talent|网申|招聘|投递|应聘|校招|社招|职位|岗位|简历/.test(
+      href
+    );
+
+  if (urlHint && detectedFields.length >= 1) return true;
+  // 无 URL 特征时：至少检出较多可填字段，才像完整网申表
+  if (detectedFields.length >= 4) return true;
+
+  const bodySample = (document.body?.innerText || '').slice(0, 4000);
+  const formHint =
+    /基本信息|教育经历|教育背景|实习经历|工作经历|项目经历|自我评价|上传简历|应聘|网申/.test(
+      bodySample
+    );
+  return formHint && detectedFields.length >= 2;
+}
+
 // 处理填充按钮点击
 async function handleFillButtonClick() {
   await fillSection('all');
@@ -911,11 +931,21 @@ async function enhanceDetectionWithLLM() {
 
 // 注入 AI 生成按钮到开放性问题旁
 function injectAIButtons() {
+  if (!isLikelyJobApplicationPage()) {
+    document.querySelectorAll('.ai-gen-btn').forEach(btn => btn.remove());
+    return;
+  }
+
   const detector = new OpenQuestionDetector();
   const openFields = detector.detect();
 
   for (const field of openFields) {
-    if (field.element.parentElement?.querySelector('.ai-gen-btn')) continue;
+    if (
+      field.element.parentElement?.querySelector('.ai-gen-btn') ||
+      field.element.nextElementSibling?.classList.contains('ai-gen-btn')
+    ) {
+      continue;
+    }
 
     const btn = document.createElement('button');
     btn.className = 'ai-gen-btn';
