@@ -12,6 +12,7 @@ const DEFAULT_CONFIG: LLMConfig = {
   apiKey: '',
   baseUrl: PROVIDER_PRESETS[LLMProvider.DEEPSEEK].baseUrl,
   model: PROVIDER_PRESETS[LLMProvider.DEEPSEEK].defaultModel,
+  postFillAiReview: true,
 };
 
 export function AISettings({ dataRevision = 0 }: AISettingsProps) {
@@ -123,8 +124,8 @@ export function AISettings({ dataRevision = 0 }: AISettingsProps) {
     <div className="settings-section">
       <h2 className="settings-section-title">AI 模型设置</h2>
       <p className="settings-description">
-        配置 AI 服务后，插件可以自动生成开放性问题的回答、智能解析简历、以及语义匹配表单字段。
-        修改后必须点击下方「保存配置」，简历解析才会真正调用 AI；仅测试连通性不会自动保存。
+        配置 AI 服务后，可用于：简历/文本解析、AI 框选补填、一键填充后的补漏与纠错、开放性问题生成。
+        修改后必须点击下方「保存配置」；仅测试连通性不会自动保存。
       </p>
 
       <div className="settings-field">
@@ -205,6 +206,20 @@ export function AISettings({ dataRevision = 0 }: AISettingsProps) {
             常用模型：{preset.models.join('、')}。模型更新较快，如提示模型不存在请到官方文档核对名称。
           </p>
         )}
+      </div>
+
+      <div className="settings-field">
+        <label className="settings-checkbox-label">
+          <input
+            type="checkbox"
+            checked={config.postFillAiReview !== false}
+            onChange={e => setConfig({ ...config, postFillAiReview: e.target.checked })}
+          />
+          <span>一键填充后用 AI 补漏并纠错</span>
+        </label>
+        <p className="settings-hint">
+          规则先快速填表，再由 AI 检查空白项与明显填错项。关闭后一键填充不再调用 AI（框选补填仍可用）。
+        </p>
       </div>
 
       <div className="settings-button-row">

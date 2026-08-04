@@ -17,6 +17,11 @@ export interface LLMConfig {
   model: string;
   temperature?: number;
   maxTokens?: number;
+  /**
+   * 一键填充后是否调用 AI 补空并纠错。
+   * 未设置时默认开启（只要已配置 API Key）。
+   */
+  postFillAiReview?: boolean;
 }
 
 export const PROVIDER_PRESETS: Record<LLMProvider, {

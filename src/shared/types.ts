@@ -233,6 +233,24 @@ export type Message =
         domain: string;
       };
     }
+  | {
+      type: 'AI_REVIEW_AFTER_FILL';
+      payload: {
+        requestId: string;
+        domain: string;
+        fields: Array<{
+          index: number;
+          rowIndex: number;
+          name: string;
+          label: string;
+          type: string;
+          options: string[];
+          context: string;
+          currentValue: string;
+          section: string;
+        }>;
+      };
+    }
   | { type: 'CANCEL_AI_FILL'; payload: { requestId: string } }
   | { type: 'GET_LLM_CONFIG'; payload?: null }
   | { type: 'SAVE_LLM_CONFIG'; payload: LLMConfig }

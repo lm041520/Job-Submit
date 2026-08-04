@@ -17,12 +17,13 @@ import { NLPHelper } from '../utils/nlpHelper';
 import { LLMService } from '../services/llm/llmService';
 import {
   buildAnswerGenerationPrompt,
-  buildResumeParsingPrompt,
-  buildSupplementParsingPrompt,
+  buildAfterFillReviewPrompt,
   buildFieldMatchingPrompt,
+  buildResumeParsingPrompt,
   buildSectionFillPrompt,
+  buildSupplementParsingPrompt,
 } from '../services/llm/prompts';
-import type { AIFillSectionPayload } from '../services/llm/prompts';
+import type { AIFillSectionPayload, AIFormReviewPayload } from '../services/llm/prompts';
 import type { LLMConfig } from '../services/llm/types';
 import {
   formatSupplementSummary,
@@ -97,6 +98,9 @@ async function handleMessage(
 
     case 'AI_FILL_SECTION':
       return await handleAIFillSection(message.payload);
+
+    case 'AI_REVIEW_AFTER_FILL':
+      return await handleAIReviewAfterFill(message.payload);
 
     case 'CANCEL_AI_FILL':
       return handleCancelAIFill(message.payload.requestId);
@@ -193,7 +197,7 @@ async function handleAIFillSection(
     const result = await llm.chat([
       { role: 'system', content: system },
       { role: 'user', content: user },
-    ], controller.signal);
+    ], controller.signal, { maxTokens: 8192, temperature: 0.2 });
 
     let jsonStr = result.content.trim();
     if (jsonStr.startsWith('```')) {
@@ -221,6 +225,67 @@ async function handleAIFillSection(
     return {
       success: false,
       error: error instanceof Error ? error.message : 'AI 补填失败',
+    };
+  } finally {
+    aiFillControllers.delete(payload.requestId);
+  }
+}
+
+async function handleAIReviewAfterFill(
+  payload: AIFormReviewPayload
+): Promise<MessageResponse<Record<string, string>>> {
+  const controller = new AbortController();
+  aiFillControllers.set(payload.requestId, controller);
+
+  try {
+    const config = await StorageService.getLLMConfig();
+    if (!config?.apiKey) {
+      return { success: false, error: '请先在设置中配置 AI 服务' };
+    }
+    if (config.postFillAiReview === false) {
+      return { success: true, data: {} };
+    }
+
+    const profile = await StorageService.getUserProfile();
+    if (!profile) {
+      return { success: false, error: '请先保存个人资料' };
+    }
+
+    const llm = new LLMService(config);
+    const { system, user } = buildAfterFillReviewPrompt(payload, profile);
+    const result = await llm.chat([
+      { role: 'system', content: system },
+      { role: 'user', content: user },
+    ], controller.signal, { maxTokens: 8192, temperature: 0.2 });
+
+    let jsonStr = result.content.trim();
+    if (jsonStr.startsWith('```')) {
+      jsonStr = jsonStr.replace(/^```(?:json)?\n?/, '').replace(/\n?```$/, '');
+    }
+    const rawMappings = JSON.parse(jsonStr) as Record<string, unknown>;
+    const validFields = new Map(payload.fields.map(field => [String(field.index), field]));
+    const mappings: Record<string, string> = {};
+
+    for (const [index, rawValue] of Object.entries(rawMappings)) {
+      const field = validFields.get(index);
+      if (!field || typeof rawValue !== 'string') continue;
+
+      const value = rawValue.trim();
+      if (!value) continue;
+      if (field.options.length > 0 && !field.options.includes(value)) continue;
+      // 与当前值相同则无需写入
+      if (value === field.currentValue.trim()) continue;
+      mappings[index] = value;
+    }
+
+    return { success: true, data: mappings };
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      return { success: false, error: 'AI 复核已终止' };
+    }
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'AI 复核失败',
     };
   } finally {
     aiFillControllers.delete(payload.requestId);

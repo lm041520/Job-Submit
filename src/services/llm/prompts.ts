@@ -34,6 +34,22 @@ export interface AIFillSectionPayload {
   domain: string;
 }
 
+export interface AIFormReviewPayload {
+  requestId: string;
+  domain: string;
+  fields: Array<{
+    index: number;
+    rowIndex: number;
+    name: string;
+    label: string;
+    type: string;
+    options: string[];
+    context: string;
+    currentValue: string;
+    section: string;
+  }>;
+}
+
 export function buildAnswerGenerationPrompt(
   payload: GenerateAnswerPayload,
   profile: UserProfile
@@ -221,7 +237,7 @@ export function buildSectionFillPrompt(
 模块：${payload.section}
 
 候选人已有资料：
-${JSON.stringify(profile, null, 2)}
+${JSON.stringify(slimProfileForPrompt(profile), null, 2)}
 
 待补填字段：
 ${JSON.stringify(payload.fields, null, 2)}
@@ -229,6 +245,80 @@ ${JSON.stringify(payload.fields, null, 2)}
 请返回字段 index 到填写值的 JSON 映射。`;
 
   return { system, user };
+}
+
+export function buildAfterFillReviewPrompt(
+  payload: AIFormReviewPayload,
+  profile: UserProfile
+): { system: string; user: string } {
+  const system = `你是网申表单复核助手。规则填充刚完成，请根据候选人资料做两件事：
+1) 补漏：currentValue 为空的字段，若资料里有对应信息则给出应填值
+2) 纠错：currentValue 已有内容，但明显与资料不符、填错模块、或与标签语义明显不匹配时，给出正确值
+
+严格规则：
+- 只能使用候选人资料中明确存在的信息，不得编造
+- 已经正确的字段不要返回（省略该 index）
+- 资料中没有依据、或无法判断时，不要返回该字段
+- 纠错必须保守：仅在有充分把握时才改；模糊时保持原值（省略）
+- 游戏经历、花名、内推码、作品链接等无关字段不要填
+- rowIndex 从 0 开始，多条教育/实习/项目优先对齐相同序号记录
+- 若提供 options，返回值必须与其中一个选项完全一致
+- 日期优先 YYYY-MM 或与页面常见格式一致
+- 只返回严格 JSON：{"字段index": "新值"}，不要解释、不要 Markdown`;
+
+  const user = `网站：${payload.domain}
+
+候选人已有资料：
+${JSON.stringify(slimProfileForPrompt(profile), null, 2)}
+
+待复核字段（含当前值）：
+${JSON.stringify(payload.fields, null, 2)}
+
+请返回需要写入的字段映射。`;
+
+  return { system, user };
+}
+
+/** 去掉简历 base64 等大字段，避免一次补填/复核把几十万 token 塞进请求。 */
+function slimProfileForPrompt(profile: UserProfile): Record<string, unknown> {
+  const truncate = (text: string | undefined, max = 800) => {
+    const value = (text || '').trim();
+    if (value.length <= max) return value;
+    return `${value.slice(0, max)}…`;
+  };
+
+  return {
+    personal: {
+      ...profile.personal,
+      selfEvaluation: truncate(profile.personal?.selfEvaluation, 600),
+    },
+    education: profile.education,
+    experience: (profile.experience || []).map(item => ({
+      ...item,
+      description: truncate(item.description, 500),
+    })),
+    projects: (profile.projects || []).map(item => ({
+      ...item,
+      description: truncate(item.description, 500),
+    })),
+    awards: profile.awards,
+    languages: profile.languages,
+    socialAccounts: profile.socialAccounts,
+    customInformation: (profile.customInformation || []).map(item => ({
+      ...item,
+      content: truncate(item.content, 400),
+    })),
+    skills: profile.skills,
+    certifications: profile.certifications,
+    noWorkExperience: profile.noWorkExperience,
+    resume: profile.resume
+      ? {
+          fileName: profile.resume.fileName,
+          fileType: profile.resume.fileType,
+          // 故意不传 fileData（base64），否则请求体会膨胀到数 MB
+        }
+      : undefined,
+  };
 }
 
 function buildProfileSummary(profile: UserProfile): string {

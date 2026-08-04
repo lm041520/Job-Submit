@@ -8,11 +8,15 @@ export class LLMService {
     this.config = config;
   }
 
-  async chat(messages: ChatMessage[], signal?: AbortSignal): Promise<LLMResponse> {
+  async chat(
+    messages: ChatMessage[],
+    signal?: AbortSignal,
+    options?: { maxTokens?: number; temperature?: number }
+  ): Promise<LLMResponse> {
     if (this.config.provider === LLMProvider.CLAUDE) {
-      return this.callClaude(messages, signal);
+      return this.callClaude(messages, signal, options);
     }
-    return this.callOpenAICompatible(messages, signal);
+    return this.callOpenAICompatible(messages, signal, options);
   }
 
   /** 去掉用户粘贴地址时常见的结尾斜杠，避免出现 //chat/completions */
@@ -28,7 +32,11 @@ export class LLMService {
     return this.trimmedBaseUrl().replace(/\/v1$/, '');
   }
 
-  private async callOpenAICompatible(messages: ChatMessage[], signal?: AbortSignal): Promise<LLMResponse> {
+  private async callOpenAICompatible(
+    messages: ChatMessage[],
+    signal?: AbortSignal,
+    options?: { maxTokens?: number; temperature?: number }
+  ): Promise<LLMResponse> {
     const response = await fetch(`${this.trimmedBaseUrl()}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -38,8 +46,8 @@ export class LLMService {
       body: JSON.stringify({
         model: this.config.model,
         messages,
-        temperature: this.config.temperature ?? 0.7,
-        max_tokens: this.config.maxTokens ?? 65536,
+        temperature: options?.temperature ?? this.config.temperature ?? 0.7,
+        max_tokens: options?.maxTokens ?? this.config.maxTokens ?? 65536,
       }),
       signal,
     });
@@ -77,7 +85,11 @@ export class LLMService {
     };
   }
 
-  private async callClaude(messages: ChatMessage[], signal?: AbortSignal): Promise<LLMResponse> {
+  private async callClaude(
+    messages: ChatMessage[],
+    signal?: AbortSignal,
+    options?: { maxTokens?: number; temperature?: number }
+  ): Promise<LLMResponse> {
     const systemMsg = messages.find(m => m.role === 'system')?.content || '';
     const nonSystemMessages = messages
       .filter(m => m.role !== 'system')
@@ -96,8 +108,8 @@ export class LLMService {
         model: this.config.model,
         system: systemMsg,
         messages: nonSystemMessages,
-        max_tokens: this.config.maxTokens ?? 65536,
-        temperature: this.config.temperature ?? 0.7,
+        max_tokens: options?.maxTokens ?? this.config.maxTokens ?? 65536,
+        temperature: options?.temperature ?? this.config.temperature ?? 0.7,
       }),
       signal,
     });

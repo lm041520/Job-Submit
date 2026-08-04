@@ -1,6 +1,7 @@
 import { FormDetector } from './formDetector';
 import { FormFiller, type FillSection } from './formFiller';
 import { OpenQuestionDetector } from './openQuestionDetector';
+import { FieldMatcher } from '../utils/fieldMatcher';
 import type {
   DetectedField,
   FocusedFieldWriteResult,
@@ -8,6 +9,7 @@ import type {
   MessageResponse,
   UserProfile,
 } from '../shared/types';
+import type { LLMConfig } from '../services/llm/types';
 
 async function sendRuntimeMessage<T = any>(message: Message): Promise<MessageResponse<T>> {
   try {
@@ -170,8 +172,14 @@ async function fillSection(section: FillSection) {
       await formFiller.fillForm(fieldsToFill, response.data);
     }
 
-    // 显示成功消息
-    showSuccessMessage();
+    const review = await runPostFillAiReview();
+    if (review) {
+      showSuccessMessage(
+        `表单填充完成：AI 补漏 ${review.filled} 项，纠错 ${review.corrected} 项`
+      );
+    } else {
+      showSuccessMessage();
+    }
 
   } catch (error) {
     console.error('Fill form error:', error);
@@ -594,53 +602,224 @@ function collectBlankSectionFields(
   const rowCounters = new Map<string, number>();
 
   return elements.flatMap((element, index) => {
-    const container = element.closest<HTMLElement>(
-      '[data-form-field-id], [data-form-field-name], [data-form-field-i18n-name]'
-    );
-    const name = (
-      element.getAttribute('data-form-field-name') ||
-      container?.getAttribute('data-form-field-name') ||
-      element.getAttribute('data-form-field-id') ||
-      container?.getAttribute('data-form-field-id') ||
-      element.name ||
-      ''
-    );
-    const label = (
-      element.getAttribute('data-form-field-i18n-name') ||
-      container?.getAttribute('data-form-field-i18n-name') ||
-      container?.querySelector('label')?.textContent ||
-      ''
-    ).trim();
-    const selectedText = (
-      container?.querySelector('.ud__select__selector__selectItem')?.textContent || ''
-    ).trim();
-    const value = selectedText || element.value.trim();
-    if (value) return [];
-
-    const key = `${name}|${label}`;
-    const occurrence = rowCounters.get(key) || 0;
-    rowCounters.set(key, occurrence + 1);
-    const isDateRange = name === 'start_end_time' || label === '起止时间';
-    const rowIndex = isDateRange ? Math.floor(occurrence / 2) : occurrence;
-    const dateInputs = isDateRange && container
-      ? Array.from(container.querySelectorAll('input:not([type="hidden"]), textarea, select'))
-        .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)
-      : [];
-    const datePosition = dateInputs.indexOf(element);
-
+    const meta = describeFormControl(element, rowCounters);
+    if (!meta || meta.currentValue) return [];
     return [{
       index,
-      rowIndex,
+      rowIndex: meta.rowIndex,
       element,
-      name,
-      label,
-      type: isDateRange
-        ? (datePosition === 1 ? 'date-end' : 'date-start')
-        : (element.getAttribute('role') === 'combobox' ? 'combobox' : element.tagName.toLowerCase()),
-      options: getKnownOptions(label, name),
-      context: `${isDateRange ? (datePosition === 1 ? '结束/较晚时间；' : '开始/较早时间；') : ''}${(container?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 200)}`,
+      name: meta.name,
+      label: meta.label,
+      type: meta.type,
+      options: meta.options,
+      context: meta.context,
     }];
   });
+}
+
+const REVIEW_BLOCKED_LABEL =
+  /游戏名称|游戏时长|游玩程度|游戏经历|花名|昵称|内推码|作品橱窗|其他附件|国籍|姓全拼|名全拼|个人主页|作品链接/;
+
+function collectReviewableFields(): Array<{
+  index: number;
+  rowIndex: number;
+  element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+  name: string;
+  label: string;
+  type: string;
+  options: string[];
+  context: string;
+  currentValue: string;
+  section: string;
+}> {
+  const elements = Array.from(
+    document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+      'input:not([type="hidden"]):not([type="file"]):not([type="checkbox"]):not([type="radio"]):not([type="password"]), textarea, select'
+    )
+  ).filter(element => element.offsetParent !== null && !element.disabled);
+
+  const rowCounters = new Map<string, number>();
+  const collected = elements.flatMap(element => {
+    const section = FieldMatcher.resolveSectionByPosition(element);
+    if (section === 'game') return [];
+
+    const meta = describeFormControl(element, rowCounters);
+    if (!meta) return [];
+    if (REVIEW_BLOCKED_LABEL.test(meta.label) || REVIEW_BLOCKED_LABEL.test(meta.name)) {
+      return [];
+    }
+
+    return [{
+      index: 0,
+      rowIndex: meta.rowIndex,
+      element,
+      name: meta.name,
+      label: meta.label,
+      type: meta.type,
+      options: meta.options,
+      // 复核不需要整段上下文，缩短以降低输入 token
+      context: meta.context.slice(0, 80),
+      currentValue: meta.currentValue.slice(0, 200),
+      section,
+    }];
+  });
+
+  // 空白优先；已填长文本（自我评价等）一般规则已写对，跳过以加速
+  const blanks = collected.filter(item => !item.currentValue);
+  const filledForCorrection = collected.filter(item => {
+    if (!item.currentValue) return false;
+    if (item.currentValue.length > 80) return false;
+    if (/自我评价|自我描述|补充说明|其他说明/.test(item.label)) return false;
+    return true;
+  });
+  const limited = [...blanks.slice(0, 36), ...filledForCorrection.slice(0, 24)].slice(0, 48);
+  return limited.map((item, index) => ({ ...item, index }));
+}
+
+function describeFormControl(
+  element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
+  rowCounters: Map<string, number>
+): {
+  rowIndex: number;
+  name: string;
+  label: string;
+  type: string;
+  options: string[];
+  context: string;
+  currentValue: string;
+} | null {
+  const container = element.closest<HTMLElement>(
+    '[data-form-field-id], [data-form-field-name], [data-form-field-i18n-name]'
+  );
+  const name = (
+    element.getAttribute('data-form-field-name') ||
+    container?.getAttribute('data-form-field-name') ||
+    element.getAttribute('data-form-field-id') ||
+    container?.getAttribute('data-form-field-id') ||
+    element.name ||
+    ''
+  );
+  const label = (
+    element.getAttribute('data-form-field-i18n-name') ||
+    container?.getAttribute('data-form-field-i18n-name') ||
+    container?.querySelector('label')?.textContent ||
+    ''
+  ).trim();
+  if (!label && !name) return null;
+
+  const selectedText = (
+    container?.querySelector('.ud__select__selector__selectItem')?.textContent || ''
+  ).trim();
+  const currentValue = selectedText || element.value.trim();
+  const key = `${name}|${label}`;
+  const occurrence = rowCounters.get(key) || 0;
+  rowCounters.set(key, occurrence + 1);
+  const isDateRange = name === 'start_end_time' || label === '起止时间';
+  const rowIndex = isDateRange ? Math.floor(occurrence / 2) : occurrence;
+  const dateInputs = isDateRange && container
+    ? Array.from(container.querySelectorAll('input:not([type="hidden"]), textarea, select'))
+      .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)
+    : [];
+  const datePosition = dateInputs.indexOf(element);
+
+  return {
+    rowIndex,
+    name,
+    label,
+    type: isDateRange
+      ? (datePosition === 1 ? 'date-end' : 'date-start')
+      : (element.getAttribute('role') === 'combobox' ? 'combobox' : element.tagName.toLowerCase()),
+    options: getKnownOptions(label, name),
+    context: `${isDateRange ? (datePosition === 1 ? '结束/较晚时间；' : '开始/较早时间；') : ''}${(container?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 200)}`,
+    currentValue,
+  };
+}
+
+async function runPostFillAiReview(): Promise<{ filled: number; corrected: number } | null> {
+  const configRes = await sendRuntimeMessage<LLMConfig>({ type: 'GET_LLM_CONFIG' });
+  if (!configRes.success || !configRes.data?.apiKey?.trim()) return null;
+  if (configRes.data.postFillAiReview === false) return null;
+
+  const fields = collectReviewableFields();
+  if (fields.length === 0) return null;
+
+  const status = showAIRegionStatus(
+    `规则填充完成，AI 正在复核 ${fields.length} 个字段（补漏+纠错）...`
+  );
+  const requestId = crypto.randomUUID();
+  let cancelled = false;
+  status.setCancelHandler(async () => {
+    if (cancelled) return;
+    cancelled = true;
+    status.update('正在终止 AI 复核...');
+    await sendRuntimeMessage({
+      type: 'CANCEL_AI_FILL',
+      payload: { requestId },
+    });
+    status.update('AI 复核已终止', 'warning');
+  });
+
+  try {
+    const response = await sendRuntimeMessage<Record<string, string>>({
+      type: 'AI_REVIEW_AFTER_FILL',
+      payload: {
+        requestId,
+        domain: window.location.hostname,
+        fields: fields.map(({ element: _el, ...rest }) => rest),
+      },
+    });
+
+    if (cancelled) return null;
+    if (!response.success || !response.data) {
+      status.update(
+        `AI 复核跳过：${response.error || '未返回结果'}`,
+        'warning'
+      );
+      return null;
+    }
+
+    const values = Object.entries(response.data)
+      .map(([index, value]) => {
+        const field = fields.find(item => item.index === Number(index));
+        return field ? { element: field.element, value, wasBlank: !field.currentValue } : null;
+      })
+      .filter((item): item is {
+        element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+        value: string;
+        wasBlank: boolean;
+      } => Boolean(item))
+      .sort((a, b) => getDateRangeFillPriority(a.element) - getDateRangeFillPriority(b.element));
+
+    if (values.length === 0) {
+      status.update('AI 复核完成：无需补漏或纠错', 'success');
+      return { filled: 0, corrected: 0 };
+    }
+
+    const filledCount = await formFiller.fillElementValues(
+      values.map(({ element, value }) => ({ element, value })),
+      () => !cancelled
+    );
+    if (cancelled) return null;
+
+    const corrected = values.filter(item => !item.wasBlank).length;
+    const filled = values.filter(item => item.wasBlank).length;
+    status.update(
+      `AI 复核完成：补漏 ${filled} 项，纠错 ${corrected} 项（实际写入 ${filledCount}）`,
+      'success'
+    );
+    return { filled, corrected };
+  } catch (error) {
+    if (cancelled || (error instanceof Error && /已终止|abort/i.test(error.message))) {
+      status.update('AI 复核已终止', 'warning');
+      return null;
+    }
+    console.warn('Post-fill AI review failed:', error);
+    status.update(
+      `AI 复核失败：${error instanceof Error ? error.message : '未知错误'}`,
+      'error'
+    );
+    return null;
+  }
 }
 
 function getKnownOptions(label: string, name: string): string[] {
@@ -796,7 +975,7 @@ function injectAIButtons() {
 }
 
 // 显示成功消息
-function showSuccessMessage() {
+function showSuccessMessage(text = '表单填充成功！') {
   const message = document.createElement('div');
   message.style.cssText = `
     position: fixed;
@@ -815,23 +994,26 @@ function showSuccessMessage() {
     align-items: center;
     gap: 10px;
     animation: slideIn 0.3s ease;
+    max-width: 420px;
   `;
 
   message.innerHTML = `
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
       <polyline points="20 6 9 17 4 12"></polyline>
     </svg>
-    <span>表单填充成功！</span>
+    <span></span>
   `;
+  const textNode = message.querySelector('span');
+  if (textNode) textNode.textContent = text;
 
   document.body.appendChild(message);
 
   setTimeout(() => {
     message.style.animation = 'slideOut 0.3s ease';
     setTimeout(() => {
-      document.body.removeChild(message);
+      message.remove();
     }, 300);
-  }, 3000);
+  }, 3600);
 }
 
 // 监听来自 popup 的消息
