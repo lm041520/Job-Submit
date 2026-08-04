@@ -61,14 +61,15 @@ export class FormDetector {
     // 提取元素标识符
     const identifiers = FieldMatcher.extractIdentifiers(element);
 
-    // 匹配字段类型
+    // 匹配字段类型（带区块上下文，避免跨模块乱填）
     const { fieldType, confidence } = FieldMatcher.matchFieldType(
       identifiers.name,
       identifiers.id,
       identifiers.placeholder,
       identifiers.labelText,
       identifiers.type,
-      identifiers.autocomplete
+      identifiers.autocomplete,
+      identifiers.section
     );
 
     if (confidence >= 0.5 && fieldType !== FieldType.UNKNOWN) {
@@ -152,19 +153,37 @@ export class FormDetector {
     return this.detectedFields.filter((field) => field.fieldType === fieldType);
   }
 
-  // 查找文件上传控件
+  // 查找文件上传控件（含隐藏 input；米哈游常把 input 藏在「上传简历」按钮下）
   findFileInputs(): HTMLInputElement[] {
-    const fileInputs = document.querySelectorAll<HTMLInputElement>(
-      'input[type="file"]'
+    const fileInputs = Array.from(
+      document.querySelectorAll<HTMLInputElement>('input[type="file"]')
     );
 
-    return Array.from(fileInputs).filter((input) => {
-      // 检查是否与简历相关
-      const identifiers = FieldMatcher.extractIdentifiers(input);
-      const searchText =
-        `${identifiers.name} ${identifiers.id} ${identifiers.placeholder} ${identifiers.labelText}`.toLowerCase();
+    const scored = fileInputs
+      .map(input => {
+        const accept = (input.getAttribute('accept') || '').toLowerCase();
+        const identifiers = FieldMatcher.extractIdentifiers(input);
+        const nearby = (
+          input.closest('div,section,li,form')?.textContent || ''
+        )
+          .replace(/\s+/g, ' ')
+          .slice(0, 200);
+        const searchText =
+          `${identifiers.name} ${identifiers.id} ${identifiers.placeholder} ${identifiers.labelText} ${nearby} ${accept}`.toLowerCase();
 
-      return /简历|resume|cv|附件|attach/i.test(searchText);
-    });
+        let score = 0;
+        if (/简历|resume|\bcv\b/.test(searchText)) score += 5;
+        if (/pdf|doc|docx|wps/.test(accept)) score += 3;
+        if (/附件|attach/.test(searchText) && !/其他附件|作品/.test(searchText)) score += 1;
+        if (identifiers.section === 'upload') score += 2;
+        return { input, score };
+      })
+      .filter(item => item.score > 0)
+      .sort((a, b) => b.score - a.score);
+
+    if (scored.length > 0) return scored.map(item => item.input);
+
+    // 页面上只有 1～2 个 file input 时兜底使用
+    return fileInputs.length > 0 && fileInputs.length <= 2 ? fileInputs : [];
   }
 }

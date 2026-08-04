@@ -123,9 +123,9 @@ const reasonText: Record<FocusedFieldFailureReason, string> = {
   RESTRICTED_PAGE: '浏览器限制页面不允许写入',
 };
 
-const targetWindowId = Number(
-  new URLSearchParams(window.location.search).get('targetWindowId')
-);
+const searchParams = new URLSearchParams(window.location.search);
+const targetWindowId = Number(searchParams.get('targetWindowId'));
+const shouldAutoPin = searchParams.get('autoPin') === '1';
 
 export default function App() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -150,6 +150,15 @@ export default function App() {
     chrome.storage.onChanged.addListener(handleStorageChange);
     return () => chrome.storage.onChanged.removeListener(handleStorageChange);
   }, []);
+
+  // 独立弹窗打开时提示置顶：Document PiP 需要用户手势，无法在加载时自动完成
+  useEffect(() => {
+    if (!shouldAutoPin || loading) return;
+    setStatus({
+      kind: 'warning',
+      text: '浮窗已打开。需要一直压在网页上时，请点右上角「置顶」',
+    });
+  }, [loading]);
 
   const loadProfile = async () => {
     setLoading(true);
@@ -217,10 +226,16 @@ export default function App() {
     }
   };
 
-  const handlePictureInPicture = async () => {
+  const handlePictureInPicture = async (): Promise<boolean> => {
     if (pipWindow && !pipWindow.closed) {
       pipWindow.close();
-      return;
+      return false;
+    }
+
+    // 已在文档画中画壳（iframe）内打开时，无需再嵌套置顶
+    if (window !== window.top) {
+      setStatus({ kind: 'success', text: '已在置顶小窗中' });
+      return true;
     }
 
     const api = (
@@ -231,7 +246,7 @@ export default function App() {
         kind: 'warning',
         text: '当前浏览器未开放文档画中画，无法使用置顶小窗',
       });
-      return;
+      return false;
     }
 
     try {
@@ -262,11 +277,14 @@ export default function App() {
       if (Number.isInteger(targetWindowId) && targetWindowId >= 0) {
         await chrome.windows.update(targetWindowId, { focused: true }).catch(() => undefined);
       }
+      setStatus({ kind: 'success', text: '已置顶，可继续在网页操作' });
+      return true;
     } catch {
       setStatus({
         kind: 'warning',
         text: '当前浏览器未开放文档画中画，无法使用置顶小窗',
       });
+      return false;
     }
   };
 
@@ -326,9 +344,15 @@ export default function App() {
           </div>
         </div>
         <div className="header-actions">
-          <button className="pip-button" onClick={handlePictureInPicture}>
-            {pipWindow && !pipWindow.closed ? '退出置顶' : '置顶'}
-          </button>
+          {window === window.top ? (
+            <button className="pip-button" onClick={() => void handlePictureInPicture()}>
+              {pipWindow && !pipWindow.closed ? '退出置顶' : '置顶'}
+            </button>
+          ) : (
+            <span className="pip-button" style={{ opacity: 0.85, pointerEvents: 'none' }}>
+              已置顶
+            </span>
+          )}
           <button className="settings-button" onClick={() => chrome.runtime.openOptionsPage()}>
             设置
           </button>

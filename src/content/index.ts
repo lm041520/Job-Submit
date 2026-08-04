@@ -42,8 +42,13 @@ document.addEventListener('focusin', (event) => {
 
 const SECTION_CONFIG: Array<{ section: FillSection; keyword: string }> = [
   { section: 'personal', keyword: '基本信息' },
+  { section: 'education', keyword: '教育背景' },
   { section: 'education', keyword: '教育经历' },
   { section: 'experience', keyword: '实习经历' },
+  { section: 'work', keyword: '工作经历' },
+  { section: 'projects', keyword: '项目经历' },
+  { section: 'awards', keyword: '获奖经历' },
+  { section: 'languages', keyword: '语言能力' },
 ];
 
 function isWritableControl(
@@ -142,33 +147,27 @@ async function fillSection(section: FillSection) {
     await formFiller.prepareDynamicSections(response.data, section);
     detectedFields = formDetector.detectFields();
 
-    // 尝试用 LLM 匹配低置信度字段
+    // 尝试用 LLM 匹配低置信度字段（会按区块过滤危险映射）
     await enhanceDetectionWithLLM();
 
     const fieldsToFill = filterFieldsBySection(detectedFields, section);
 
-    if (fieldsToFill.length === 0) {
+    // 先尝试上传简历（不依赖字段检测结果）
+    if (response.data.resume?.fileData) {
+      await formFiller.uploadResumeOnPage(
+        response.data.resume.fileData,
+        response.data.resume.fileName,
+        () => formDetector.findFileInputs()
+      );
+    }
+
+    if (fieldsToFill.length === 0 && !response.data.resume?.fileData) {
       alert('未检测到可填充的表单字段');
       return;
     }
 
-    // 填充表单
-    await formFiller.fillForm(fieldsToFill, response.data);
-
-    // 处理简历文件上传
-    const fileInputs = formDetector.findFileInputs();
-    if (fileInputs.length > 0 && response.data.resume) {
-      for (const fileInput of fileInputs) {
-        try {
-          await formFiller.uploadResume(
-            fileInput,
-            response.data.resume.fileData,
-            response.data.resume.fileName
-          );
-        } catch (error) {
-          console.error('Failed to upload resume to input:', error);
-        }
-      }
+    if (fieldsToFill.length > 0) {
+      await formFiller.fillForm(fieldsToFill, response.data);
     }
 
     // 显示成功消息
@@ -187,13 +186,21 @@ function filterFieldsBySection(fields: DetectedField[], section: FillSection): D
 }
 
 function getElementSection(element: Element): FillSection | null {
-  const module = element.closest<HTMLElement>('[class*=applyFormModuleWrapper]');
-  const text = (module?.textContent || '').replace(/\s+/g, ' ');
+  const module = element.closest<HTMLElement>(
+    '[class*=applyFormModuleWrapper], [class*=FormModule], [class*=section], section'
+  );
+  const text = (module?.textContent || element.parentElement?.textContent || '').replace(
+    /\s+/g,
+    ' '
+  );
 
   if (text.includes('基本信息')) return 'personal';
-  if (text.includes('教育经历')) return 'education';
+  if (text.includes('教育背景') || text.includes('教育经历')) return 'education';
   if (text.includes('实习经历')) return 'experience';
-  if (text.includes('项目经历')) return 'projects';
+  if (text.includes('工作经历')) return 'work';
+  if (text.includes('项目经历') || text.includes('项目经验')) return 'projects';
+  if (text.includes('获奖经历') || text.includes('获奖信息')) return 'awards';
+  if (text.includes('语言能力')) return 'languages';
 
   return null;
 }
@@ -214,9 +221,13 @@ function startAIRegionSelection() {
 
   overlay.style.cssText = 'position:fixed;z-index:1000001;border:3px solid #7657e8;border-radius:8px;background:rgba(118,87,232,.08);pointer-events:none;display:none;box-sizing:border-box;';
   label.style.cssText = 'position:fixed;z-index:1000002;padding:5px 9px;border-radius:5px;background:#7657e8;color:#fff;font:500 12px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;pointer-events:none;display:none;';
-  tip.textContent = '单击自动识别模块，或按住鼠标拖动画框；按 Esc 取消';
-  tip.style.cssText = 'position:fixed;top:18px;left:50%;transform:translateX(-50%);z-index:1000003;padding:10px 16px;border-radius:8px;background:rgba(32,33,39,.92);color:#fff;font:500 13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.2);pointer-events:none;';
+  tip.textContent = '单击模块或拖动画框补填；完成后可继续框选，按 Esc 结束';
+  tip.style.cssText = 'position:fixed;top:18px;left:50%;transform:translateX(-50%);z-index:1000003;padding:10px 16px;border-radius:8px;background:rgba(12,46,50,.92);color:#fff;font:500 13px "Segoe UI Variable","PingFang SC","Microsoft YaHei UI",sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.2);pointer-events:none;';
   document.body.append(overlay, label, tip);
+
+  overlay.style.borderColor = '#0f6b72';
+  overlay.style.background = 'rgba(15,107,114,.1)';
+  label.style.background = '#0f6b72';
 
   const updateOverlay = () => {
     if (!selectedRegion) return;
@@ -305,7 +316,8 @@ function startAIRegionSelection() {
     dragStart = null;
     dragging = false;
     cleanup();
-    await handleAISectionFill(section, undefined, selectionRect);
+    const shouldContinue = await handleAISectionFill(section, undefined, selectionRect);
+    if (shouldContinue) startAIRegionSelection();
   };
 
   const handleClick = async (event: MouseEvent) => {
@@ -322,7 +334,8 @@ function startAIRegionSelection() {
     const region = selectedRegion;
     const section = inferSectionFromRegion(region);
     cleanup();
-    await handleAISectionFill(section, region);
+    const shouldContinue = await handleAISectionFill(section, region);
+    if (shouldContinue) startAIRegionSelection();
   };
 
   const handleKeyDown = (event: KeyboardEvent) => {
@@ -360,16 +373,19 @@ function findSelectableRegion(target: Element): HTMLElement | null {
 
 function getRegionName(region: HTMLElement): string {
   const text = (region.innerText || '').replace(/\s+/g, ' ').trim();
-  return ['基本信息', '教育经历', '实习经历', '工作经历', '项目经历']
+  return ['基本信息', '教育背景', '教育经历', '实习经历', '工作经历', '项目经历', '获奖经历', '语言能力']
     .find(name => text.includes(name)) || text.slice(0, 24) || '选中区域';
 }
 
 function inferSectionFromRegion(region: HTMLElement): FillSection {
   const text = (region.innerText || '').replace(/\s+/g, ' ');
   if (text.includes('基本信息')) return 'personal';
-  if (text.includes('教育经历')) return 'education';
-  if (text.includes('实习经历') || text.includes('工作经历')) return 'experience';
-  if (text.includes('项目经历')) return 'projects';
+  if (text.includes('教育背景') || text.includes('教育经历')) return 'education';
+  if (text.includes('实习经历')) return 'experience';
+  if (text.includes('工作经历')) return 'work';
+  if (text.includes('项目经历') || text.includes('项目经验')) return 'projects';
+  if (text.includes('获奖')) return 'awards';
+  if (text.includes('语言')) return 'languages';
   return 'all';
 }
 
@@ -377,7 +393,7 @@ async function handleAISectionFill(
   section: FillSection,
   region?: HTMLElement,
   selectionRect?: DOMRect
-) {
+): Promise<boolean> {
   const status = showAIRegionStatus('正在扫描空白字段...');
   const requestId = crypto.randomUUID();
   let cancelled = false;
@@ -395,8 +411,8 @@ async function handleAISectionFill(
   try {
     const fields = collectBlankSectionFields(section, region, selectionRect);
     if (fields.length === 0) {
-      status.update('选中区域没有可补填的空白字段', 'warning');
-      return;
+      status.update('选中区域没有可补填的空白字段，可继续框选', 'warning');
+      return true;
     }
 
     status.update(`AI 正在匹配 ${fields.length} 个空白字段...`);
@@ -418,7 +434,7 @@ async function handleAISectionFill(
       },
     });
 
-    if (cancelled) return;
+    if (cancelled) return false;
     if (!response.success || !response.data) {
       throw new Error(response.error || 'AI 未返回补填结果');
     }
@@ -435,18 +451,20 @@ async function handleAISectionFill(
       .sort((a, b) => getDateRangeFillPriority(a.element) - getDateRangeFillPriority(b.element));
 
     const filledCount = await formFiller.fillElementValues(values, () => !cancelled);
-    if (cancelled) return;
-    status.update(`AI 补填完成：已补 ${filledCount} 项`, 'success');
+    if (cancelled) return false;
+    status.update(`AI 补填完成：已补 ${filledCount} 项，可继续框选`, 'success');
+    return true;
   } catch (error) {
     if (cancelled || (error instanceof Error && /已终止|abort/i.test(error.message))) {
       status.update('AI 补填已终止', 'warning');
-      return;
+      return false;
     }
     console.error('AI section fill failed:', error);
     status.update(
       `AI 补填失败：${error instanceof Error ? error.message : '未知错误'}`,
       'error'
     );
+    return true;
   }
 }
 
@@ -454,11 +472,13 @@ function showAIRegionStatus(initialText: string) {
   const element = document.createElement('div');
   const textElement = document.createElement('span');
   const cancelButton = document.createElement('button');
-  element.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:1000005;max-width:440px;padding:12px 14px;border-radius:8px;background:#24262d;color:#fff;box-shadow:0 6px 24px rgba(0,0,0,.28);font:500 13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:flex;align-items:center;gap:12px;';
+  element.style.cssText =
+    'position:fixed;right:20px;bottom:20px;z-index:1000005;max-width:460px;padding:12px 14px;border-radius:12px;background:#0c2e32;color:#fff;box-shadow:0 6px 24px rgba(0,0,0,.28);font:500 13px "Segoe UI Variable","PingFang SC","Microsoft YaHei UI",sans-serif;display:flex;align-items:center;gap:12px;';
   textElement.textContent = initialText;
   cancelButton.type = 'button';
   cancelButton.textContent = '终止';
-  cancelButton.style.cssText = 'flex:none;padding:5px 10px;border:1px solid rgba(255,255,255,.65);border-radius:5px;background:transparent;color:#fff;cursor:pointer;font:500 12px inherit;';
+  cancelButton.style.cssText =
+    'flex:none;padding:5px 10px;border:1px solid rgba(255,255,255,.65);border-radius:8px;background:transparent;color:#fff;cursor:pointer;font:500 12px inherit;';
   element.append(textElement, cancelButton);
   document.body.appendChild(element);
 
@@ -472,16 +492,18 @@ function showAIRegionStatus(initialText: string) {
     },
     update(text: string, type: 'normal' | 'success' | 'warning' | 'error' = 'normal') {
       textElement.textContent = text;
-      element.style.background = type === 'success'
-        ? '#15803d'
-        : type === 'warning'
-          ? '#a16207'
-          : type === 'error'
-            ? '#b91c1c'
-            : '#24262d';
+      element.style.background =
+        type === 'success'
+          ? '#15803d'
+          : type === 'warning'
+            ? '#a16207'
+            : type === 'error'
+              ? '#b91c1c'
+              : '#0c2e32';
       if (type !== 'normal') {
         cancelButton.remove();
-        setTimeout(() => element.remove(), 5000);
+        // 成功时保留短提示；框选模式已在外层自动重启
+        setTimeout(() => element.remove(), type === 'success' ? 2200 : 4000);
       }
     },
   };
@@ -616,6 +638,7 @@ async function enhanceDetectionWithLLM() {
         placeholder: f.identifiers.placeholder,
         labelText: f.identifiers.labelText,
         type: f.identifiers.type,
+        section: f.identifiers.section,
       })),
       domain: window.location.hostname,
     };
@@ -628,14 +651,29 @@ async function enhanceDetectionWithLLM() {
     if (response.success && response.data) {
       const mappings = response.data as Record<string, string>;
       for (const [indexStr, fieldType] of Object.entries(mappings)) {
-        const idx = parseInt(indexStr);
-        if (fieldType !== 'unknown' && unmatched[idx]) {
-          detectedFields.push({
-            element: unmatched[idx].element,
-            fieldType,
-            confidence: 0.75,
-          });
+        const idx = parseInt(indexStr, 10);
+        const item = unmatched[idx];
+        if (!item || fieldType === 'unknown') continue;
+
+        const section = item.identifiers.section;
+        // 禁止 LLM 把游戏区 / 非个人信息区标成姓名，或把项目描述塞进无关字段
+        if (section === 'game') continue;
+        if (fieldType === 'name' && section !== 'personal') continue;
+        if (
+          fieldType === 'description' &&
+          section !== 'experience' &&
+          section !== 'work' &&
+          section !== 'projects' &&
+          section !== 'self'
+        ) {
+          continue;
         }
+
+        detectedFields.push({
+          element: item.element,
+          fieldType,
+          confidence: 0.75,
+        });
       }
     }
   } catch (error) {

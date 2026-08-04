@@ -1,8 +1,17 @@
 import type { DetectedField, UserProfile } from '../shared/types';
 import { FieldType } from '../shared/types';
 import { GENDER_OPTIONS, DEGREE_OPTIONS } from '../shared/constants';
+import { FieldMatcher } from '../utils/fieldMatcher';
 
-export type FillSection = 'all' | 'personal' | 'education' | 'experience' | 'projects';
+export type FillSection =
+  | 'all'
+  | 'personal'
+  | 'education'
+  | 'experience'
+  | 'work'
+  | 'projects'
+  | 'awards'
+  | 'languages';
 
 const EDUCATION_FIELD_TYPES = new Set<FieldType>([
   FieldType.SCHOOL,
@@ -23,14 +32,78 @@ const EXPERIENCE_FIELD_TYPES = new Set<FieldType>([
   FieldType.DESCRIPTION,
 ]);
 
+const PROJECT_FIELD_TYPES = new Set<FieldType>([
+  FieldType.PROJECT_NAME,
+  FieldType.PROJECT_ROLE,
+  FieldType.PROJECT_LINK,
+]);
+
+const AWARD_FIELD_TYPES = new Set<FieldType>([
+  FieldType.AWARD_NAME,
+  FieldType.AWARD_DATE,
+]);
+
+const LANGUAGE_FIELD_TYPES = new Set<FieldType>([
+  FieldType.LANGUAGE,
+  FieldType.LANGUAGE_LEVEL,
+]);
+
+/** 各模块标题别名：米哈游等站点用「教育背景」「+ 实习经历」 */
+const SECTION_MODULE_KEYWORDS: Record<string, string[]> = {
+  education: ['教育背景', '教育经历'],
+  experience: ['实习经历'],
+  work: ['工作经历'],
+  projects: ['项目经历', '项目经验'],
+  awards: ['获奖经历', '获奖信息', '荣誉奖项'],
+  languages: ['语言能力'],
+};
+
 export class FormFiller {
-  // 字节等网申页面常见模式：经历条目需要先点击“添加”才会出现空白行
+  // 网申页常见：列表项要先点「+ / 添加」才会出现空白行
   async prepareDynamicSections(profile: UserProfile, section: FillSection = 'all'): Promise<void> {
     if (section === 'all' || section === 'education') {
-      await this.ensureEducationRows(profile.education.length);
+      await this.ensureSectionRows('education', profile.education.length, [
+        'school',
+        'school_name',
+        'university',
+      ]);
     }
+
     if (section === 'all' || section === 'experience') {
-      await this.ensureExperienceRows(profile.experience.length);
+      const internships = profile.experience.filter(item => item.kind !== 'work');
+      const count = internships.length || profile.experience.length;
+      await this.uncheckNoExperienceIfNeeded();
+      await this.ensureSectionRows('experience', count, ['company', 'company_name', 'employer']);
+    }
+
+    if (section === 'all' || section === 'work') {
+      const works = profile.experience.filter(item => item.kind === 'work');
+      if (works.length > 0) {
+        await this.ensureSectionRows('work', works.length, ['company', 'company_name', 'employer']);
+      }
+    }
+
+    if (section === 'all' || section === 'projects') {
+      await this.ensureSectionRows('projects', profile.projects.length, [
+        'project',
+        'project_name',
+        'projectname',
+      ]);
+    }
+
+    if (section === 'all' || section === 'awards') {
+      await this.ensureSectionRows('awards', profile.awards?.length || 0, [
+        'award',
+        'award_name',
+        'honor',
+      ]);
+    }
+
+    if (section === 'all' || section === 'languages') {
+      await this.ensureSectionRows('languages', profile.languages?.length || 0, [
+        'language',
+        'languages',
+      ]);
     }
   }
 
@@ -87,16 +160,52 @@ export class FormFiller {
 
     const educationIndexes: Partial<Record<FieldType, number>> = {};
     const experienceIndexes: Partial<Record<FieldType, number>> = {};
+    const projectIndexes: Partial<Record<FieldType, number>> = {};
+    const awardIndexes: Partial<Record<FieldType, number>> = {};
+    const languageIndexes: Partial<Record<FieldType, number>> = {};
     await this.fillDateRangeFields(fields, profile);
     const orderedFields = fields.filter(field => !this.isDateRangeField(field.fieldType as FieldType));
 
     for (const field of orderedFields) {
       try {
         const fieldType = field.fieldType as FieldType;
-        const educationIndex = this.getNextEducationIndex(fieldType, educationIndexes);
-        const experienceIndex = this.getNextExperienceIndex(fieldType, experienceIndexes);
-        const value = this.getValueForField(fieldType, profile, educationIndex, experienceIndex);
-        if (value !== null && value !== undefined) {
+        const section = FieldMatcher.resolveSectionByPosition(field.element);
+        if (section === 'game') continue;
+
+        const educationIndex = this.getNextIndex(fieldType, EDUCATION_FIELD_TYPES, educationIndexes);
+        const experienceIndex =
+          fieldType === FieldType.DESCRIPTION && section === 'projects'
+            ? undefined
+            : this.getNextIndex(fieldType, EXPERIENCE_FIELD_TYPES, experienceIndexes);
+        let projectIndex = this.getNextIndex(fieldType, PROJECT_FIELD_TYPES, projectIndexes);
+        if (fieldType === FieldType.DESCRIPTION && section === 'projects') {
+          // 项目描述按项目条目序号取用
+          projectIndex = this.getNextIndex(
+            FieldType.DESCRIPTION,
+            new Set([FieldType.DESCRIPTION]),
+            projectIndexes
+          );
+        }
+        const awardIndex = this.getNextIndex(fieldType, AWARD_FIELD_TYPES, awardIndexes);
+        const languageIndex = this.getNextIndex(fieldType, LANGUAGE_FIELD_TYPES, languageIndexes);
+
+        // 项目/自我描述区的 DESCRIPTION 改走对应资料
+        let effectiveType = fieldType;
+        if (fieldType === FieldType.DESCRIPTION && section === 'self') {
+          effectiveType = FieldType.SELF_EVALUATION;
+        }
+
+        const value = this.getValueForField(
+          effectiveType,
+          profile,
+          educationIndex,
+          experienceIndex,
+          projectIndex,
+          awardIndex,
+          languageIndex,
+          section
+        );
+        if (value !== null && value !== undefined && String(value).trim() !== '') {
           await this.fillField(field.element, value);
         }
       } catch (error) {
@@ -171,9 +280,12 @@ export class FormFiller {
 
     while (current && current !== document.body) {
       const text = (current.textContent || '').replace(/\s+/g, ' ');
-      if (/教育经历|学历类型|学校名称|学院|导师/.test(text)) return 'education';
-      if (/实习经历|没有实习经历|公司名称|职位名称/.test(text)) return 'experience';
-      if (/项目经历|项目名称|项目角色/.test(text)) return 'projects';
+      if (/教育背景|教育经历|学历类型|学校名称|学院|导师/.test(text)) return 'education';
+      if (/实习经历|没有实习经历/.test(text)) return 'experience';
+      if (/工作经历/.test(text) && !/实习经历/.test(text.slice(0, 40))) return 'work';
+      if (/项目经历|项目经验|项目名称|项目角色/.test(text)) return 'projects';
+      if (/获奖经历|获奖信息|荣誉/.test(text)) return 'awards';
+      if (/语言能力/.test(text)) return 'languages';
       if (/基本信息|手机号码|个人证件/.test(text)) return 'personal';
       current = current.parentElement;
     }
@@ -181,113 +293,216 @@ export class FormFiller {
     return null;
   }
 
-  private async ensureEducationRows(targetCount: number): Promise<void> {
-    if (targetCount <= 1) return;
+  private async uncheckNoExperienceIfNeeded(): Promise<void> {
+    const internshipModule = this.findModule(SECTION_MODULE_KEYWORDS.experience);
+    if (!internshipModule) return;
 
-    await this.ensureRows({
-      moduleKeyword: '教育经历',
-      rowFieldName: 'school',
-      targetCount,
-    });
-  }
-
-  private async ensureExperienceRows(targetCount: number): Promise<void> {
-    if (targetCount === 0) return;
-
-    const internshipModule = this.findModule('实习经历');
-    const noExperienceCheckbox = internshipModule
-      ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
-    const moduleText = (internshipModule?.textContent || '').replace(/\s+/g, ' ');
+    const noExperienceCheckbox = internshipModule.querySelector<HTMLInputElement>(
+      'input[type="checkbox"]'
+    );
+    const moduleText = (internshipModule.textContent || '').replace(/\s+/g, ' ');
 
     if (noExperienceCheckbox?.checked || moduleText.includes('没有实习经历')) {
       noExperienceCheckbox?.click();
       await this.wait(500);
     }
-
-    await this.ensureRows({
-      moduleKeyword: '实习经历',
-      rowFieldName: 'company',
-      targetCount,
-    });
   }
 
-  private async ensureRows(options: {
-    moduleKeyword: string;
-    rowFieldName: string;
-    targetCount: number;
-  }): Promise<void> {
-    for (let attempts = 0; attempts < options.targetCount + 3; attempts++) {
-      const currentCount = this.countFieldsInModule(options.moduleKeyword, options.rowFieldName);
-      if (currentCount >= options.targetCount) return;
+  private async ensureSectionRows(
+    sectionKey: keyof typeof SECTION_MODULE_KEYWORDS,
+    targetCount: number,
+    rowFieldNames: string[]
+  ): Promise<void> {
+    if (targetCount <= 0) return;
 
-      const addButton = this.findAddButton(options.moduleKeyword);
-      if (!addButton) return;
+    const keywords = SECTION_MODULE_KEYWORDS[sectionKey];
+    for (let attempts = 0; attempts < targetCount + 4; attempts++) {
+      const currentCount = Math.max(
+        ...rowFieldNames.map(name => this.countFieldsInModule(keywords, name)),
+        this.countVisibleRowsInModule(keywords)
+      );
+      if (currentCount >= targetCount) return;
+
+      const addButton = this.findAddButton(keywords);
+      if (!addButton) {
+        console.warn(`[Job Submit] 未找到「${keywords[0]}」添加按钮，无法自动补行`);
+        return;
+      }
 
       addButton.click();
-      await this.wait(700);
+      this.dispatchTrustedClick(addButton);
+      await this.wait(1100);
     }
   }
 
-  private findModule(keyword: string): HTMLElement | null {
-    const modules = Array.from(
-      document.querySelectorAll<HTMLElement>('[class*=applyFormModuleWrapper]')
-    );
-
-    return modules
-      .filter(module => (module.textContent || '').includes(keyword))
-      .sort((a, b) => b.querySelectorAll('input, textarea, select, button').length - a.querySelectorAll('input, textarea, select, button').length)[0] || null;
+  private dispatchTrustedClick(element: HTMLElement): void {
+    element.scrollIntoView({ block: 'center', inline: 'nearest' });
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'] as const) {
+      element.dispatchEvent(
+        new MouseEvent(type, { bubbles: true, cancelable: true, view: window })
+      );
+    }
   }
 
-  private countFieldsInModule(moduleKeyword: string, fieldName: string): number {
-    const module = this.findModule(moduleKeyword);
-    if (!module) return 0;
+  private findModule(keywords: string[]): HTMLElement | null {
+    const keywordList = keywords.filter(Boolean);
+    if (keywordList.length === 0) return null;
 
-    return Array.from(module.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
-      'input:not([type="hidden"]), textarea, select'
-    )).filter(element => {
+    const wrappers = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        [
+          '[class*=applyFormModuleWrapper]',
+          '[class*=FormModule]',
+          '[class*=form-module]',
+          '[class*=resume-module]',
+          'section',
+          '[class*=section]',
+        ].join(',')
+      )
+    );
+
+    const scored = wrappers
+      .map(module => {
+        const text = (module.textContent || '').replace(/\s+/g, ' ');
+        const hit = keywordList.some(keyword => text.includes(keyword));
+        if (!hit) return null;
+        const controls = module.querySelectorAll('input, textarea, select, button').length;
+        return { module, controls };
+      })
+      .filter((item): item is { module: HTMLElement; controls: number } => Boolean(item))
+      .sort((a, b) => b.controls - a.controls);
+
+    if (scored[0]) return scored[0].module;
+
+    // 兜底：按标题文本找最近的区块容器
+    const headings = Array.from(document.querySelectorAll<HTMLElement>('h1,h2,h3,h4,div,span,p'));
+    for (const heading of headings) {
+      const title = (heading.textContent || '').replace(/\s+/g, '').trim();
+      if (!keywordList.some(keyword => title === keyword.replace(/\s+/g, '') || title.includes(keyword.replace(/\s+/g, '')))) {
+        continue;
+      }
+      const container =
+        heading.closest<HTMLElement>(
+          '[class*=applyFormModuleWrapper], [class*=FormModule], [class*=section], section, form, div'
+        ) || heading.parentElement;
+      if (container instanceof HTMLElement) return container;
+    }
+
+    return null;
+  }
+
+  private countFieldsInModule(keywords: string[], fieldName: string): number {
+    const module = this.findModule(keywords);
+    if (!module) return 0;
+    const aliases = fieldName.toLowerCase();
+
+    return Array.from(
+      module.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+        'input:not([type="hidden"]), textarea, select'
+      )
+    ).filter(element => {
       const container = element.closest<HTMLElement>(
         '[data-form-field-id], [data-form-field-name], [data-form-field-i18n-name]'
       );
-      return (
-        element.getAttribute('data-form-field-name') === fieldName ||
-        element.getAttribute('data-form-field-id') === fieldName ||
-        container?.getAttribute('data-form-field-name') === fieldName ||
-        container?.getAttribute('data-form-field-id') === fieldName
+      const tokens = [
+        element.getAttribute('data-form-field-name'),
+        element.getAttribute('data-form-field-id'),
+        element.getAttribute('name'),
+        element.id,
+        container?.getAttribute('data-form-field-name'),
+        container?.getAttribute('data-form-field-id'),
+        container?.getAttribute('data-form-field-i18n-name'),
+      ]
+        .filter(Boolean)
+        .map(value => String(value).toLowerCase());
+
+      return tokens.some(
+        token => token === aliases || token.includes(aliases) || aliases.includes(token)
       );
     }).length;
   }
 
-  private findAddButton(moduleKeyword: string): HTMLButtonElement | null {
-    const module = this.findModule(moduleKeyword);
-    if (!module) return null;
+  /** 统计模块内已展开的卡片/行（无 data-form-field 时的兜底） */
+  private countVisibleRowsInModule(keywords: string[]): number {
+    const module = this.findModule(keywords);
+    if (!module) return 0;
 
-    return Array.from(module.querySelectorAll<HTMLButtonElement>('button'))
-      .find(button => (button.textContent || '').trim() === '添加' && !button.disabled) || null;
+    const cards = module.querySelectorAll(
+      '[class*=formItemCard], [class*=experience-item], [class*=education-item], [class*=list-item], [class*=FormCard]'
+    ).length;
+    if (cards > 0) return cards;
+
+    const inputs = module.querySelectorAll(
+      'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), textarea, select'
+    ).length;
+    // 粗略：一组教育约 6+ 字段；有输入就至少算 1 行
+    return inputs > 0 ? 1 : 0;
+  }
+
+  private findAddButton(keywords: string[]): HTMLButtonElement | null {
+    const keywordList = keywords.filter(Boolean);
+    const module = this.findModule(keywordList);
+
+    const nodes = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        'button, a, div[role="button"], span[role="button"], div, span'
+      )
+    );
+
+    const scored = nodes
+      .map(node => {
+        if ((node as HTMLButtonElement).disabled) return null;
+        const text = (node.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!text || text.length > 24) return null;
+
+        const normalized = text.replace(/\s+/g, '');
+        const isAdd =
+          normalized === '添加' ||
+          normalized === '+' ||
+          /^\+/.test(normalized) ||
+          /^(添加|新增|增加)/.test(normalized);
+
+        if (!isAdd) return null;
+
+        const withKeyword = keywordList.some(keyword => {
+          const compact = keyword.replace(/\s+/g, '');
+          return normalized.includes(compact) || text.includes(keyword);
+        });
+
+        // 全页精确「+ 实习经历」优先；模块内纯「+ / 添加」次之
+        const inModule = Boolean(module && module.contains(node));
+        if (!withKeyword && !inModule) return null;
+        // 避免点到导航栏等大容器
+        if (node.querySelector('input, textarea, select')) return null;
+
+        return {
+          button: node as HTMLButtonElement,
+          score:
+            (withKeyword ? 20 : 0) +
+            (inModule ? 8 : 0) +
+            (/^\+/.test(normalized) ? 4 : 0) +
+            (node.tagName === 'BUTTON' || node.getAttribute('role') === 'button' ? 3 : 0) -
+            Math.min(text.length, 10),
+        };
+      })
+      .filter((item): item is { button: HTMLButtonElement; score: number } => Boolean(item))
+      .sort((a, b) => b.score - a.score);
+
+    return scored[0]?.button || null;
   }
 
   private wait(ms: number): Promise<void> {
     return new Promise(resolve => setTimeout(resolve, ms));
   }
 
-  private getNextEducationIndex(
+  private getNextIndex(
     fieldType: FieldType,
-    educationIndexes: Partial<Record<FieldType, number>>
+    allowed: Set<FieldType>,
+    indexes: Partial<Record<FieldType, number>>
   ): number | undefined {
-    if (!EDUCATION_FIELD_TYPES.has(fieldType)) return undefined;
-
-    const index = educationIndexes[fieldType] ?? 0;
-    educationIndexes[fieldType] = index + 1;
-    return index;
-  }
-
-  private getNextExperienceIndex(
-    fieldType: FieldType,
-    experienceIndexes: Partial<Record<FieldType, number>>
-  ): number | undefined {
-    if (!EXPERIENCE_FIELD_TYPES.has(fieldType)) return undefined;
-
-    const index = experienceIndexes[fieldType] ?? 0;
-    experienceIndexes[fieldType] = index + 1;
+    if (!allowed.has(fieldType)) return undefined;
+    const index = indexes[fieldType] ?? 0;
+    indexes[fieldType] = index + 1;
     return index;
   }
 
@@ -296,10 +511,17 @@ export class FormFiller {
     fieldType: FieldType,
     profile: UserProfile,
     educationIndex = 0,
-    experienceIndex = 0
+    experienceIndex = 0,
+    projectIndex = 0,
+    awardIndex = 0,
+    languageIndex = 0,
+    section: string = 'other'
   ): string | null {
-    const education = profile.education[educationIndex];
-    const experience = profile.experience[experienceIndex];
+    const education = profile.education[educationIndex ?? 0];
+    const experience = profile.experience[experienceIndex ?? 0];
+    const project = profile.projects[projectIndex ?? 0];
+    const award = profile.awards?.[awardIndex ?? 0];
+    const language = profile.languages?.[languageIndex ?? 0];
     const educationDates = this.getOrderedDateRange(education?.startDate, education?.endDate);
     const experienceDates = this.getOrderedDateRange(experience?.startDate, experience?.endDate);
 
@@ -347,7 +569,7 @@ export class FormFiller {
         return education?.college || this.inferCollege(education?.school, education?.major) || null;
 
       case FieldType.EDUCATION_TYPE:
-        return education?.educationType || '统招全日制';
+        return this.normalizeEducationType(education?.educationType);
 
       case FieldType.MAJOR:
         return education?.major || null;
@@ -377,28 +599,29 @@ export class FormFiller {
         return experienceDates.end || null;
 
       case FieldType.DESCRIPTION:
+        if (section === 'projects') return project?.description || null;
         return experience?.description || null;
 
       case FieldType.PROJECT_NAME:
-        return profile.projects[0]?.name || null;
+        return project?.name || null;
 
       case FieldType.PROJECT_ROLE:
-        return profile.projects[0]?.role || null;
+        return project?.role || null;
 
       case FieldType.PROJECT_LINK:
-        return profile.projects[0]?.link || null;
+        return project?.link || null;
 
       case FieldType.AWARD_NAME:
-        return profile.awards?.[0]?.name || null;
+        return award?.name || null;
 
       case FieldType.AWARD_DATE:
-        return profile.awards?.[0]?.date || null;
+        return award?.date || null;
 
       case FieldType.LANGUAGE:
-        return profile.languages?.[0]?.language || null;
+        return language?.language || null;
 
       case FieldType.LANGUAGE_LEVEL:
-        return profile.languages?.[0]?.proficiency || null;
+        return language?.proficiency || null;
 
       case FieldType.SKILLS:
         return profile.skills.join(', ') || null;
@@ -482,11 +705,24 @@ export class FormFiller {
     return degree;
   }
 
+  /** 学习形式：站点多为「全日制 / 非全日制」单选 */
+  private normalizeEducationType(value?: string): string | null {
+    if (!value) return '全日制';
+    if (/非全日制|part[\s-]?time/i.test(value)) return '非全日制';
+    if (/全日制|full[\s-]?time|统招/i.test(value)) return '全日制';
+    return value;
+  }
+
   // 填充单个字段
   private async fillField(
     element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
     value: string
   ): Promise<void> {
+    if (element instanceof HTMLInputElement && (element.type === 'radio' || element.type === 'checkbox')) {
+      await this.fillChoiceField(element, value);
+      return;
+    }
+
     if (element.getAttribute('role') === 'combobox' && element.closest('.ud__select')) {
       const selected = await this.fillCustomSelectField(element as HTMLInputElement, value);
       if (selected) return;
@@ -501,6 +737,44 @@ export class FormFiller {
 
     // 等待一小段时间，确保事件处理完成
     await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+
+  /** 单选/复选：按 label 或 value 匹配后点击 */
+  private async fillChoiceField(element: HTMLInputElement, value: string): Promise<void> {
+    const normalized = value.trim().toLowerCase();
+    const groupName = element.name;
+    const candidates = groupName
+      ? Array.from(
+          document.querySelectorAll<HTMLInputElement>(
+            `input[type="${element.type}"][name="${CSS.escape(groupName)}"]`
+          )
+        )
+      : [element];
+
+    const matched =
+      candidates.find(candidate => {
+        const label =
+          candidate.labels?.[0]?.textContent ||
+          candidate.getAttribute('aria-label') ||
+          candidate.value ||
+          '';
+        const text = label.replace(/\s+/g, '').toLowerCase();
+        const val = (candidate.value || '').toLowerCase();
+        return (
+          text === normalized.replace(/\s+/g, '') ||
+          text.includes(normalized.replace(/\s+/g, '')) ||
+          normalized.includes(text) ||
+          val === normalized ||
+          val.includes(normalized)
+        );
+      }) || null;
+
+    const target = matched || element;
+    if (!target.checked) {
+      target.click();
+      this.triggerEvents(target);
+    }
+    await this.wait(50);
   }
 
   private async fillCustomSelectField(element: HTMLInputElement, value: string): Promise<boolean> {
@@ -696,27 +970,71 @@ export class FormFiller {
     fileName: string
   ): Promise<void> {
     try {
-      // 将 base64 转换为 Blob
       const blob = this.base64ToBlob(fileData);
-
-      // 创建 File 对象
       const file = new File([blob], fileName, { type: blob.type });
-
-      // 创建 DataTransfer 对象
       const dataTransfer = new DataTransfer();
       dataTransfer.items.add(file);
-
-      // 设置文件
       fileInput.files = dataTransfer.files;
-
-      // 触发 change 事件
       this.triggerEvents(fileInput);
-
       console.log(`Resume uploaded: ${fileName}`);
     } catch (error) {
       console.error('Failed to upload resume:', error);
       throw error;
     }
+  }
+
+  /**
+   * 米哈游等站点：先找隐藏 file input；必要时点「上传简历」露出控件后再赋值。
+   */
+  async uploadResumeOnPage(
+    fileData: string,
+    fileName: string,
+    findInputs: () => HTMLInputElement[]
+  ): Promise<boolean> {
+    let inputs = findInputs();
+    if (inputs.length === 0) {
+      const uploadTriggers = Array.from(
+        document.querySelectorAll<HTMLElement>('button, a, div, span')
+      ).filter(el => {
+        const text = (el.textContent || '').replace(/\s+/g, '').trim();
+        return text === '上传简历' || text === '选择文件' || /^上传简历/.test(text);
+      });
+
+      for (const trigger of uploadTriggers.slice(0, 3)) {
+        // 不点开会系统文件框的纯按钮若没有关联 input 则无效；
+        // 优先找 trigger 内部/旁路的隐藏 input
+        const nested = trigger.querySelector<HTMLInputElement>('input[type="file"]');
+        const sibling = trigger.parentElement?.querySelector<HTMLInputElement>('input[type="file"]');
+        if (nested) inputs.push(nested);
+        if (sibling) inputs.push(sibling);
+      }
+      inputs = [...new Set(inputs)];
+    }
+
+    if (inputs.length === 0) {
+      inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="file"]')).filter(
+        input => {
+          const accept = (input.accept || '').toLowerCase();
+          return /pdf|doc|docx|wps|image|\*/.test(accept) || !input.accept;
+        }
+      );
+    }
+
+    if (inputs.length === 0) {
+      console.warn('[Job Submit] 未找到简历上传控件');
+      return false;
+    }
+
+    let ok = false;
+    for (const input of inputs.slice(0, 2)) {
+      try {
+        await this.uploadResume(input, fileData, fileName);
+        ok = true;
+      } catch (error) {
+        console.error('Failed to upload resume to input:', error);
+      }
+    }
+    return ok;
   }
 
   // 将 base64 转换为 Blob

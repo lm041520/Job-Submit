@@ -3,8 +3,8 @@ import { FieldType } from './types';
 // 字段匹配模式配置
 export const FIELD_PATTERNS: Record<string, string[]> = {
   [FieldType.NAME]: [
-    'name', '姓名', 'xingming', 'fullname', 'username', 'realname',
-    '真实姓名', '申请人姓名', 'applicant', '候选人姓名'
+    '真实姓名', '申请人姓名', '候选人姓名', 'fullname', 'username', 'realname',
+    'xingming', '姓名'
   ],
   [FieldType.GENDER]: [
     'gender', 'sex', '性别', 'xingbie', '男女'
@@ -14,7 +14,7 @@ export const FIELD_PATTERNS: Record<string, string[]> = {
     'dob', '出生年月', 'borndate'
   ],
   [FieldType.PHONE]: [
-    'phone', 'mobile', 'tel', 'telephone', 'cellphone', 'contact',
+    'phone', 'mobile', 'tel', 'telephone', 'cellphone',
     '电话', '手机', '联系电话', '手机号', '联系方式', 'phonenumber'
   ],
   [FieldType.EMAIL]: [
@@ -24,7 +24,7 @@ export const FIELD_PATTERNS: Record<string, string[]> = {
     'wechat', 'weixin', 'wx', '微信', '微信号', 'wechatid'
   ],
   [FieldType.ID_CARD]: [
-    'idcard', 'id', 'identitycard', 'identity', '身份证', '身份证号',
+    'idcard', 'identitycard', 'identity', '身份证', '身份证号',
     'idnumber', 'cardnumber', '证件号'
   ],
   [FieldType.WORK_YEARS]: [
@@ -34,29 +34,29 @@ export const FIELD_PATTERNS: Record<string, string[]> = {
     'expectedlocation', 'preferredlocation', 'joblocation', '期望工作地点', '期望地点', '意向城市'
   ],
   [FieldType.AVAILABLE_DATE]: [
-    'availabledate', 'onboarddate', 'startdate', '预计入职', '到岗时间', '入职时间', '可入职时间'
+    'availabledate', 'onboarddate', '预计入职', '到岗时间', '入职时间', '可入职时间'
   ],
   [FieldType.CURRENT_ADDRESS]: [
-    'currentaddress', 'location', 'city', '所在地', '现居地', '现住址', '居住地'
+    'currentaddress', '现居地', '现住址', '居住地', '常住地', '通讯地址'
   ],
   [FieldType.SCHOOL]: [
-    'school', 'university', 'college', 'institute', '学校', '院校',
-    '毕业院校', '就读学校', 'education', 'alma'
+    '学校名称', '毕业院校', '就读学校', '院校名称', 'university', 'schoolname',
+    '学校', '院校', 'alma mater', 'alma'
   ],
   [FieldType.COLLEGE]: [
-    'college', 'department', 'faculty', 'schoolof', 'institute',
-    '学院', '院系', '所在学院', '所属学院', '系别', '院系名称'
+    '学院名称', '所在学院', '所属学院', '院系名称', 'department', 'faculty',
+    'schoolof', '学院', '院系', '系别'
   ],
   [FieldType.EDUCATION_TYPE]: [
     'educationtype', 'education_type', 'studytype', '学历类型',
     '学习形式', '培养方式', '全日制', '非全日制'
   ],
   [FieldType.MAJOR]: [
-    'major', 'specialty', 'discipline', 'subject', '专业', '所学专业',
-    '专业名称', 'fieldofstudy', 'field_of_study', 'course'
+    'major', 'specialty', 'discipline', '专业名称', '所学专业',
+    '专业', 'fieldofstudy', 'field_of_study'
   ],
   [FieldType.DEGREE]: [
-    'degree', 'education', 'diploma', 'qualification', '学历', '学位',
+    'degree', 'diploma', 'qualification', '学历', '学位',
     '文凭', '教育程度', 'academicqualification'
   ],
   [FieldType.GPA]: [
@@ -68,33 +68,31 @@ export const FIELD_PATTERNS: Record<string, string[]> = {
     '自我评价', '个人评价', '个人总结', '个人优势', '自我描述'
   ],
   [FieldType.EDUCATION_START_DATE]: [
-    '入学时间', '入学日期', '入学年月', '就读开始', '就读起始',
+    '入学时间', '入学日期', '入学年月', '就读开始', '就读起始', '就读时间',
     '教育开始时间', '教育开始日期', 'educationstart', 'educationstartdate',
     'schoolstart', 'schoolstartdate', 'enrollment', 'enrolment', 'admissiondate'
   ],
   [FieldType.GRADUATION_DATE]: [
-    'graduation', 'graduate', 'enddate', '毕业时间', '毕业日期',
+    'graduation', 'graduate', '毕业时间', '毕业日期',
     '预计毕业', '毕业年月', 'graduationdate', 'expectedgraduation'
   ],
   [FieldType.COMPANY]: [
     'company', 'employer', 'organization', 'firm', 'corporation',
-    '公司', '单位', '工作单位', '雇主', 'workplace'
+    '公司名称', '公司', '单位', '工作单位', '雇主', 'workplace'
   ],
   [FieldType.POSITION]: [
-    'position', 'title', 'job', 'role', 'post', '职位', '岗位',
-    '职务', '工作职位', 'jobtitle'
+    'position', 'jobtitle', '职位名称', '岗位名称', '职位', '岗位',
+    '职务', '工作职位'
   ],
   [FieldType.START_DATE]: [
-    'startdate', 'start', 'from', 'begin', 'since', '开始时间',
-    '起始时间', '开始日期', '入职时间'
+    'startdate', '开始时间', '起始时间', '开始日期', '入职时间'
   ],
   [FieldType.END_DATE]: [
-    'enddate', 'end', 'to', 'until', 'finish', '结束时间',
-    '终止时间', '结束日期', '离职时间'
+    'enddate', '结束时间', '终止时间', '结束日期', '离职时间'
   ],
   [FieldType.DESCRIPTION]: [
-    'description', 'desc', 'detail', 'content', 'experience',
-    '描述', '详情', '工作内容', '项目描述', '职责描述', 'responsibility'
+    'description', 'detail', 'content', '描述', '详情',
+    '工作内容', '项目描述', '职责描述', 'responsibility', '自我描述'
   ],
   [FieldType.PROJECT_NAME]: [
     'projectname', 'project_title', '项目名称', '项目名'
@@ -107,13 +105,13 @@ export const FIELD_PATTERNS: Record<string, string[]> = {
     '项目链接', '项目地址', '仓库地址', '作品链接'
   ],
   [FieldType.AWARD_NAME]: [
-    'award', 'honor', 'prize', '获奖名称', '奖项名称', '荣誉名称', '获奖'
+    'awardname', 'honor', 'prize', '获奖名称', '奖项名称', '荣誉名称', '获奖经历'
   ],
   [FieldType.AWARD_DATE]: [
     'awarddate', 'award_time', '获奖时间', '获奖年份', '获奖日期'
   ],
   [FieldType.LANGUAGE]: [
-    'language', 'languages', '外语', '语言', '语种'
+    'language', 'languages', '外语', '语种', '语言能力', '语言'
   ],
   [FieldType.LANGUAGE_LEVEL]: [
     'languagelevel', 'proficiency', '精通程度', '语言水平', '熟练程度'

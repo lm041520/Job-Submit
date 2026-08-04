@@ -190,7 +190,9 @@ function App() {
         throw new Error(response.error || '无法启动 AI 框选补填');
       }
 
-      window.close();
+      // 不关闭弹窗逻辑交由页面侧：补填完成后可继续框选。
+      // 扩展 action 弹窗在点击网页时会被浏览器自动收起，因此页面上会保留「继续框选」提示。
+      setStartingAIRegion(false);
     } catch (error) {
       alert(error instanceof Error ? error.message : '启动 AI 框选补填失败');
       setStartingAIRegion(false);
@@ -200,6 +202,8 @@ function App() {
   const handleOpenSidePanel = async () => {
     setOpeningSidePanel(true);
     try {
+      // 扩展 action 弹窗一点网页/关闭就会销毁；不能在弹窗里开 Document PiP，
+      // 否则小窗会跟着弹窗一起消失，看起来像「点了没反应」。
       await openSidePanelFallbackWindow();
       window.close();
     } catch (error) {
@@ -218,9 +222,9 @@ function App() {
         : undefined;
     const top = currentWindow.top;
 
-    await chrome.windows.create({
+    const created = await chrome.windows.create({
       url: chrome.runtime.getURL(
-        `src/sidepanel/index.html?targetWindowId=${currentWindow.id ?? ''}`
+        `src/sidepanel/index.html?targetWindowId=${currentWindow.id ?? ''}&autoPin=1`
       ),
       type: 'popup',
       width,
@@ -229,6 +233,10 @@ function App() {
       top,
       focused: true,
     });
+
+    if (!created?.id) {
+      throw new Error('浏览器未能创建信息浮窗窗口');
+    }
   };
 
   const sendMessageToActiveTab = async <T,>(
