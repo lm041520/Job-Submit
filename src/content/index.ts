@@ -4,12 +4,21 @@ import { OpenQuestionDetector } from './openQuestionDetector';
 import { FieldMatcher } from '../utils/fieldMatcher';
 import type {
   DetectedField,
+  FillFieldResult,
+  FillFormSummary,
   FocusedFieldWriteResult,
   Message,
   MessageResponse,
   UserProfile,
 } from '../shared/types';
 import type { LLMConfig } from '../services/llm/types';
+import {
+  applyFillHighlights,
+  formatFillSummary,
+  getActionableResults,
+  resetUnfilledCursor,
+  scrollToNextUnfilled,
+} from './fieldHighlighter';
 
 async function sendRuntimeMessage<T = any>(message: Message): Promise<MessageResponse<T>> {
   try {
@@ -28,6 +37,7 @@ console.log('Content script loaded');
 const formDetector = new FormDetector();
 const formFiller = new FormFiller();
 let detectedFields: DetectedField[] = [];
+let lastFillSummary: FillFormSummary | null = null;
 let aiRegionSelectionCleanup: (() => void) | null = null;
 let lastFocusedControl:
   | HTMLInputElement
@@ -50,7 +60,9 @@ const SECTION_CONFIG: Array<{ section: FillSection; keyword: string }> = [
   { section: 'work', keyword: '工作经历' },
   { section: 'projects', keyword: '项目经历' },
   { section: 'awards', keyword: '获奖经历' },
+  { section: 'awards', keyword: '获奖' },
   { section: 'languages', keyword: '语言能力' },
+  { section: 'languages', keyword: '语言' },
 ];
 
 function isWritableControl(
@@ -149,11 +161,11 @@ function isLikelyJobApplicationPage(): boolean {
 }
 
 // 处理填充按钮点击
-async function handleFillButtonClick() {
-  await fillSection('all');
+async function handleFillButtonClick(mode: 'full' | 'incremental' = 'full') {
+  await fillSection('all', mode);
 }
 
-async function fillSection(section: FillSection) {
+async function fillSection(section: FillSection, mode: 'full' | 'incremental' = 'full') {
   try {
     // 获取用户资料
     const response = await sendRuntimeMessage<UserProfile>({
@@ -175,7 +187,7 @@ async function fillSection(section: FillSection) {
     const fieldsToFill = filterFieldsBySection(detectedFields, section);
 
     // 先尝试上传简历（不依赖字段检测结果）
-    if (response.data.resume?.fileData) {
+    if (mode === 'full' && response.data.resume?.fileData) {
       await formFiller.uploadResumeOnPage(
         response.data.resume.fileData,
         response.data.resume.fileName,
@@ -183,20 +195,45 @@ async function fillSection(section: FillSection) {
       );
     }
 
-    if (fieldsToFill.length === 0 && !response.data.resume?.fileData) {
+    if (fieldsToFill.length === 0 && !(mode === 'full' && response.data.resume?.fileData)) {
       alert('未检测到可填充的表单字段');
       return;
     }
 
+    const status = showFillProgressStatus(
+      mode === 'incremental' ? '正在补充填写未成功字段…' : '正在逐字段填充…'
+    );
+
+    let summary: FillFormSummary | null = null;
     if (fieldsToFill.length > 0) {
-      await formFiller.fillForm(fieldsToFill, response.data);
+      if (mode === 'incremental' && !lastFillSummary?.results?.length) {
+        status.remove();
+        alert('请先完整填充一次，再使用补充填写');
+        return;
+      }
+      summary = await formFiller.fillForm(fieldsToFill, response.data, {
+        previousResults: mode === 'incremental' ? lastFillSummary?.results : undefined,
+        onlyStatuses:
+          mode === 'incremental' ? ['error', 'unmatched', 'emptyValue'] : undefined,
+        onProgress(done, total, last) {
+          status.update(
+            `填充中 ${done}/${total} · ${last.label || last.fieldType} · ${statusLabel(last)}`
+          );
+        },
+      });
+      lastFillSummary = summary;
+      resetUnfilledCursor();
+      applyFillHighlights(summary.results);
     }
 
-    const review = await runPostFillAiReview();
-    if (review) {
-      showSuccessMessage(
-        `表单填充完成：AI 补漏 ${review.filled} 项，纠错 ${review.corrected} 项`
-      );
+    const review = mode === 'full' ? await runPostFillAiReview() : null;
+    status.remove();
+
+    if (summary) {
+      const reviewText = review
+        ? `；AI 补漏 ${review.filled} · 纠错 ${review.corrected}`
+        : '';
+      showFillResultPanel(`${formatFillSummary(summary)}${reviewText}`, summary);
     } else {
       showSuccessMessage();
     }
@@ -205,6 +242,95 @@ async function fillSection(section: FillSection) {
     console.error('Fill form error:', error);
     alert('填充表单时出错，请查看控制台了解详情');
   }
+}
+
+function statusLabel(result: FillFieldResult): string {
+  switch (result.status) {
+    case 'success':
+      return '成功';
+    case 'skipped':
+      return '跳过';
+    case 'unmatched':
+      return '未匹配';
+    case 'emptyValue':
+      return '无资料';
+    case 'error':
+      return '失败';
+    default:
+      return result.status;
+  }
+}
+
+function showFillProgressStatus(initialText: string) {
+  const element = document.createElement('div');
+  const textElement = document.createElement('span');
+  element.style.cssText =
+    'position:fixed;right:20px;bottom:20px;z-index:1000005;max-width:460px;padding:12px 14px;border-radius:12px;background:#0c2e32;color:#fff;box-shadow:0 6px 24px rgba(0,0,0,.28);font:500 13px "Segoe UI Variable","PingFang SC","Microsoft YaHei UI",sans-serif;';
+  textElement.textContent = initialText;
+  element.appendChild(textElement);
+  document.body.appendChild(element);
+  return {
+    update(text: string) {
+      textElement.textContent = text;
+    },
+    remove() {
+      element.remove();
+    },
+  };
+}
+
+function showFillResultPanel(text: string, summary: FillFormSummary) {
+  document.getElementById('job-submit-fill-result-panel')?.remove();
+
+  const panel = document.createElement('div');
+  panel.id = 'job-submit-fill-result-panel';
+  panel.style.cssText =
+    'position:fixed;top:20px;right:20px;z-index:1000006;max-width:420px;padding:14px 16px;border-radius:12px;background:#0c2e32;color:#fff;box-shadow:0 6px 24px rgba(0,0,0,.28);font:500 13px "Segoe UI Variable","PingFang SC","Microsoft YaHei UI",sans-serif;display:flex;flex-direction:column;gap:10px;';
+
+  const message = document.createElement('div');
+  message.textContent = text;
+  panel.appendChild(message);
+
+  const actions = document.createElement('div');
+  actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;';
+
+  const actionable = getActionableResults(summary.results).length;
+  if (actionable > 0) {
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.textContent = `下一处未填 (${actionable})`;
+    nextBtn.style.cssText =
+      'padding:6px 10px;border:1px solid rgba(255,255,255,.65);border-radius:8px;background:transparent;color:#fff;cursor:pointer;font:500 12px inherit;';
+    nextBtn.onclick = () => {
+      const item = scrollToNextUnfilled(summary.results);
+      if (item) {
+        message.textContent = `定位：${item.label || item.fieldType}（${statusLabel(item)}）`;
+      }
+    };
+    actions.appendChild(nextBtn);
+
+    const refillBtn = document.createElement('button');
+    refillBtn.type = 'button';
+    refillBtn.textContent = '补充填写';
+    refillBtn.style.cssText =
+      'padding:6px 10px;border:none;border-radius:8px;background:#0f6b72;color:#fff;cursor:pointer;font:500 12px inherit;';
+    refillBtn.onclick = () => {
+      panel.remove();
+      void fillSection('all', 'incremental');
+    };
+    actions.appendChild(refillBtn);
+  }
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.textContent = '关闭';
+  closeBtn.style.cssText =
+    'padding:6px 10px;border:1px solid rgba(255,255,255,.35);border-radius:8px;background:transparent;color:#fff;cursor:pointer;font:500 12px inherit;';
+  closeBtn.onclick = () => panel.remove();
+  actions.appendChild(closeBtn);
+
+  panel.appendChild(actions);
+  document.body.appendChild(panel);
 }
 
 function filterFieldsBySection(fields: DetectedField[], section: FillSection): DetectedField[] {
@@ -430,28 +556,51 @@ function startAIRegionSelection() {
 
 function findSelectableRegion(target: Element): HTMLElement | null {
   const candidates = Array.from(
-    document.querySelectorAll<HTMLElement>('[class*=applyFormModuleWrapper]')
+    document.querySelectorAll<HTMLElement>(
+      '[class*=applyFormModuleWrapper], [class*=FormModule], [class*=form-module], section, [class*=section]'
+    )
   ).filter(region => {
     const rect = region.getBoundingClientRect();
+    const hasControls =
+      region.querySelectorAll('input, textarea, select, [role="combobox"]').length > 0;
+    const hasAddAction = /(\+|添加|新增)/.test(region.innerText || '');
     return (
       region.contains(target) &&
-      region.querySelectorAll('input, textarea, select, [role="combobox"]').length > 0 &&
-      rect.width > 250 &&
-      rect.height > 80
+      (hasControls || hasAddAction) &&
+      rect.width > 200 &&
+      rect.height > 40
     );
   });
 
-  return candidates.sort((a, b) => {
-    const rectA = a.getBoundingClientRect();
-    const rectB = b.getBoundingClientRect();
-    return rectA.width * rectA.height - rectB.width * rectB.height;
-  })[0] || target.closest<HTMLElement>('form, section, [class*=form]') || null;
+  return (
+    candidates.sort((a, b) => {
+      const rectA = a.getBoundingClientRect();
+      const rectB = b.getBoundingClientRect();
+      return rectA.width * rectA.height - rectB.width * rectB.height;
+    })[0] ||
+    target.closest<HTMLElement>('form, section, [class*=form]') ||
+    null
+  );
 }
 
 function getRegionName(region: HTMLElement): string {
   const text = (region.innerText || '').replace(/\s+/g, ' ').trim();
-  return ['基本信息', '教育背景', '教育经历', '实习经历', '工作经历', '项目经历', '获奖经历', '语言能力']
-    .find(name => text.includes(name)) || text.slice(0, 24) || '选中区域';
+  return (
+    [
+      '基本信息',
+      '教育背景',
+      '教育经历',
+      '实习经历',
+      '工作经历',
+      '项目经历',
+      '获奖经历',
+      '获奖',
+      '语言能力',
+      '语言',
+    ].find(name => text.includes(name)) ||
+    text.slice(0, 24) ||
+    '选中区域'
+  );
 }
 
 function inferSectionFromRegion(region: HTMLElement): FillSection {
@@ -486,6 +635,15 @@ async function handleAISectionFill(
   });
 
   try {
+    // 先按资料条数点「+ 添加」展开空行，再扫空白字段
+    const profileRes = await sendRuntimeMessage<UserProfile>({ type: 'GET_USER_PROFILE' });
+    if (profileRes.success && profileRes.data) {
+      status.update('正在按资料条数添加条目...');
+      await formFiller.prepareDynamicSections(profileRes.data, section);
+      await new Promise(resolve => setTimeout(resolve, 400));
+    }
+    if (cancelled) return false;
+
     const fields = collectBlankSectionFields(section, region, selectionRect);
     if (fields.length === 0) {
       status.update('选中区域没有可补填的空白字段，可继续框选', 'warning');
@@ -586,6 +744,25 @@ function showAIRegionStatus(initialText: string) {
   };
 }
 
+function isBlankControlValue(
+  element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
+  rawValue: string
+): boolean {
+  const value = rawValue.trim();
+  if (!value) return true;
+  if (/^请(选择|填写|输入)|select|please\s*select|点击选择/i.test(value)) return true;
+  if (element instanceof HTMLSelectElement) {
+    const opt = element.options[element.selectedIndex];
+    const text = (opt?.text || '').trim();
+    if (!text || /^请选择|select/i.test(text)) return true;
+    if (!opt?.value && !/^\d/.test(text)) return true;
+  }
+  // placeholder 被某些框架同步进 value 的情况极少；这里用 placeholder 相同则视为空
+  const placeholder = (element.getAttribute('placeholder') || '').trim();
+  if (placeholder && value === placeholder) return true;
+  return false;
+}
+
 function collectBlankSectionFields(
   section: FillSection,
   selectedRegion?: HTMLElement,
@@ -601,29 +778,63 @@ function collectBlankSectionFields(
   context: string;
 }> {
   const keyword = SECTION_CONFIG.find(config => config.section === section)?.keyword;
-  const module = selectedRegion || (selectionRect ? document.body : (keyword ? findSectionModule(keyword) : null));
-  if (!module) return [];
+  let module =
+    selectedRegion ||
+    (selectionRect ? null : keyword ? findSectionModule(keyword) : null) ||
+    null;
 
+  // 框选矩形：在命中模块内找；没有模块则用扩大后的矩形在 document 上找
+  const paddedRect = selectionRect
+    ? new DOMRect(
+        selectionRect.left - 24,
+        selectionRect.top - 24,
+        selectionRect.width + 48,
+        selectionRect.height + 48
+      )
+    : null;
+
+  if (!module && paddedRect) {
+    // 用扩大矩形中心再找一次模块
+    const center = document.elementFromPoint(
+      paddedRect.left + paddedRect.width / 2,
+      paddedRect.top + paddedRect.height / 2
+    );
+    module = center ? findSelectableRegion(center) : null;
+  }
+
+  const root: ParentNode = module || document;
   const elements = Array.from(
-    module.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
-      'input:not([type="hidden"]):not([type="file"]):not([type="checkbox"]), textarea, select'
+    root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+      'input:not([type="hidden"]):not([type="file"]):not([type="checkbox"]):not([type="button"]):not([type="submit"]), textarea, select, [role="combobox"]'
     )
   ).filter(element => {
+    if (!(element instanceof HTMLInputElement) &&
+        !(element instanceof HTMLTextAreaElement) &&
+        !(element instanceof HTMLSelectElement)) {
+      return false;
+    }
     if (element.offsetParent === null || element.disabled) return false;
-    if (!selectionRect) return true;
+    if (!paddedRect) return true;
     const rect = element.getBoundingClientRect();
-    return !(
-      rect.right < selectionRect.left ||
-      rect.left > selectionRect.right ||
-      rect.bottom < selectionRect.top ||
-      rect.top > selectionRect.bottom
+    const intersects = !(
+      rect.right < paddedRect.left ||
+      rect.left > paddedRect.right ||
+      rect.bottom < paddedRect.top ||
+      rect.top > paddedRect.bottom
     );
-  });
-  const rowCounters = new Map<string, number>();
+    // 框选很小时：只要控件在同一模块内也纳入
+    if (intersects) return true;
+    if (module && module.contains(element) && paddedRect.width * paddedRect.height < 12000) {
+      return true;
+    }
+    return false;
+  }) as Array<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>;
 
-  return elements.flatMap((element, index) => {
+  const rowCounters = new Map<string, number>();
+  const collected = elements.flatMap((element, index) => {
     const meta = describeFormControl(element, rowCounters);
-    if (!meta || meta.currentValue) return [];
+    if (!meta) return [];
+    if (!isBlankControlValue(element, meta.currentValue)) return [];
     return [{
       index,
       rowIndex: meta.rowIndex,
@@ -635,6 +846,13 @@ function collectBlankSectionFields(
       context: meta.context,
     }];
   });
+
+  // 若框选太窄导致 0 条，退回整块模块/区块再扫一遍
+  if (collected.length === 0 && module && paddedRect) {
+    return collectBlankSectionFields(section, module, undefined);
+  }
+
+  return collected.map((item, index) => ({ ...item, index }));
 }
 
 const REVIEW_BLOCKED_LABEL =
@@ -709,7 +927,7 @@ function describeFormControl(
   currentValue: string;
 } | null {
   const container = element.closest<HTMLElement>(
-    '[data-form-field-id], [data-form-field-name], [data-form-field-i18n-name]'
+    '[data-form-field-id], [data-form-field-name], [data-form-field-i18n-name], .ant-form-item, .el-form-item, .ud__form__item, [class*=form-item], [class*=FormItem]'
   );
   const name = (
     element.getAttribute('data-form-field-name') ||
@@ -717,18 +935,55 @@ function describeFormControl(
     element.getAttribute('data-form-field-id') ||
     container?.getAttribute('data-form-field-id') ||
     element.name ||
+    element.id ||
     ''
   );
-  const label = (
+
+  let label = (
     element.getAttribute('data-form-field-i18n-name') ||
     container?.getAttribute('data-form-field-i18n-name') ||
-    container?.querySelector('label')?.textContent ||
+    element.getAttribute('aria-label') ||
     ''
   ).trim();
+
+  if (!label && element.id) {
+    const forLabel = document.querySelector(`label[for="${CSS.escape(element.id)}"]`);
+    label = (forLabel?.textContent || '').trim();
+  }
+  if (!label) {
+    label = (
+      container?.querySelector('label, [class*=label], [class*=Label], .ant-form-item-label, .el-form-item__label')
+        ?.textContent || ''
+    ).trim();
+  }
+  if (!label) {
+    const parentLabel = element.closest('label');
+    if (parentLabel) {
+      const clone = parentLabel.cloneNode(true) as HTMLElement;
+      clone.querySelectorAll('input, textarea, select, button').forEach(n => n.remove());
+      label = (clone.textContent || '').trim();
+    }
+  }
+  if (!label) {
+    let prev = element.previousElementSibling;
+    while (prev && !label) {
+      const text = (prev.textContent || '').replace(/\s+/g, ' ').trim();
+      if (text && text.length <= 20) label = text;
+      prev = prev.previousElementSibling;
+    }
+  }
+  if (!label) {
+    label = (element.getAttribute('placeholder') || '').trim();
+  }
+
+  // 清理必填星号等
+  label = label.replace(/^\*\s*/, '').replace(/\s*\*$/, '').trim();
   if (!label && !name) return null;
 
   const selectedText = (
-    container?.querySelector('.ud__select__selector__selectItem')?.textContent || ''
+    container?.querySelector(
+      '.ud__select__selector__selectItem, .ant-select-selection-item, .el-select__selected-item'
+    )?.textContent || ''
   ).trim();
   const currentValue = selectedText || element.value.trim();
   const key = `${name}|${label}`;
@@ -865,11 +1120,38 @@ function getDateRangeFillPriority(element: Element): number {
 }
 
 function findSectionModule(keyword: string): HTMLElement | null {
-  const modules = Array.from(document.querySelectorAll<HTMLElement>('[class*=applyFormModuleWrapper]'));
+  const modules = Array.from(
+    document.querySelectorAll<HTMLElement>(
+      '[class*=applyFormModuleWrapper], [class*=FormModule], [class*=form-module], section, [class*=section]'
+    )
+  );
 
-  return modules
+  const hit = modules
     .filter(module => (module.textContent || '').includes(keyword))
-    .sort((a, b) => b.querySelectorAll('input, textarea, select, button').length - a.querySelectorAll('input, textarea, select, button').length)[0] || null;
+    .sort((a, b) => {
+      const aAdd = /(\+|添加)/.test(a.innerText || '') ? 1 : 0;
+      const bAdd = /(\+|添加)/.test(b.innerText || '') ? 1 : 0;
+      if (aAdd !== bAdd) return bAdd - aAdd;
+      return (
+        a.getBoundingClientRect().height - b.getBoundingClientRect().height ||
+        b.querySelectorAll('input, textarea, select, button').length -
+          a.querySelectorAll('input, textarea, select, button').length
+      );
+    })[0];
+  if (hit) return hit;
+
+  // 标题兜底
+  const heading = Array.from(document.querySelectorAll<HTMLElement>('h1,h2,h3,h4,div,span,p')).find(
+    node => {
+      const text = (node.textContent || '').replace(/\s+/g, '').trim();
+      return text === keyword.replace(/\s+/g, '') || text.includes(keyword.replace(/\s+/g, ''));
+    }
+  );
+  return (
+    heading?.closest<HTMLElement>(
+      '[class*=applyFormModuleWrapper], [class*=FormModule], [class*=section], section, form, div'
+    ) || null
+  );
 }
 
 // 使用 LLM 增强字段检测
@@ -1064,10 +1346,57 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === 'FILL_FORM') {
-    handleFillButtonClick().then(() => {
-      sendResponse({ success: true });
+    const mode = message.payload?.mode === 'incremental' ? 'incremental' : 'full';
+    handleFillButtonClick(mode).then(() => {
+      sendResponse({
+        success: true,
+        data: lastFillSummary
+          ? {
+              total: lastFillSummary.total,
+              success: lastFillSummary.success,
+              skipped: lastFillSummary.skipped,
+              unmatched: lastFillSummary.unmatched,
+              emptyValue: lastFillSummary.emptyValue,
+              error: lastFillSummary.error,
+            }
+          : null,
+      });
     }).catch((error) => {
       sendResponse({ success: false, error: error.message });
+    });
+    return true;
+  }
+
+  if (message.type === 'SCROLL_NEXT_UNFILLED') {
+    if (!lastFillSummary) {
+      sendResponse({ success: false, error: '请先执行一次填充' });
+      return true;
+    }
+    const item = scrollToNextUnfilled(lastFillSummary.results);
+    sendResponse({
+      success: Boolean(item),
+      data: item
+        ? { label: item.label, status: item.status, fieldType: item.fieldType }
+        : null,
+      error: item ? undefined : '没有未填/失败字段',
+    });
+    return true;
+  }
+
+  if (message.type === 'GET_FILL_SUMMARY') {
+    sendResponse({
+      success: true,
+      data: lastFillSummary
+        ? {
+            total: lastFillSummary.total,
+            success: lastFillSummary.success,
+            skipped: lastFillSummary.skipped,
+            unmatched: lastFillSummary.unmatched,
+            emptyValue: lastFillSummary.emptyValue,
+            error: lastFillSummary.error,
+            actionable: getActionableResults(lastFillSummary.results).length,
+          }
+        : null,
     });
     return true;
   }

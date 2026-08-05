@@ -4,6 +4,7 @@ import type { ParsedResumeData, UserProfile, PersonalInfo, CustomInformation } f
 import type { ProfileSupplementPreviewItem } from '../shared/profileMerge';
 import { parseResume } from '../parsers';
 import { AISettings } from './AISettings';
+import { DateSelect } from './DateSelect';
 import { EducationSection } from './EducationSection';
 import { ExperienceSection } from './ExperienceSection';
 import { ExtraProfileSection } from './ExtraProfileSection';
@@ -625,12 +626,12 @@ function App() {
 
                 <div style={styles.formGroup}>
                   <label style={styles.label}>出生日期</label>
-                  <input
-                    type="text"
+                  <DateSelect
                     value={profile.personal.birthDate || ''}
-                    onChange={(e) => handlePersonalChange('birthDate', e.target.value)}
-                    style={styles.input}
-                    placeholder="如 2002年5月 或 2002-05"
+                    onChange={value => handlePersonalChange('birthDate', value)}
+                    precision="day"
+                    yearStart={1970}
+                    yearEnd={new Date().getFullYear()}
                   />
                 </div>
               </div>
@@ -744,12 +745,12 @@ function App() {
                 </div>
                 <div style={styles.formGroup}>
                   <label style={styles.label}>预计入职时间</label>
-                  <input
-                    type="text"
+                  <DateSelect
                     value={profile.personal.availableDate || ''}
-                    onChange={(e) => handlePersonalChange('availableDate', e.target.value)}
-                    style={styles.input}
-                    placeholder="如 2026.07 或 随时"
+                    onChange={value => handlePersonalChange('availableDate', value)}
+                    precision="day"
+                    allowPresent
+                    presentLabel="随时"
                   />
                 </div>
               </div>

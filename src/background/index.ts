@@ -194,10 +194,14 @@ async function handleAIFillSection(
 
     const llm = new LLMService(config);
     const { system, user } = buildSectionFillPrompt(payload, profile);
+    // 推理模型思考阶段也吃 max_tokens，复核/补填需远大于普通 JSON 输出
     const result = await llm.chat([
       { role: 'system', content: system },
       { role: 'user', content: user },
-    ], controller.signal, { maxTokens: 8192, temperature: 0.2 });
+    ], controller.signal, {
+      maxTokens: Math.max(config.maxTokens ?? 0, 131072),
+      temperature: 0.2,
+    });
 
     let jsonStr = result.content.trim();
     if (jsonStr.startsWith('```')) {
@@ -253,10 +257,14 @@ async function handleAIReviewAfterFill(
 
     const llm = new LLMService(config);
     const { system, user } = buildAfterFillReviewPrompt(payload, profile);
+    // 推理模型思考阶段也吃 max_tokens；过小会导致正文被截断为空
     const result = await llm.chat([
       { role: 'system', content: system },
       { role: 'user', content: user },
-    ], controller.signal, { maxTokens: 8192, temperature: 0.2 });
+    ], controller.signal, {
+      maxTokens: Math.max(config.maxTokens ?? 0, 131072),
+      temperature: 0.2,
+    });
 
     let jsonStr = result.content.trim();
     if (jsonStr.startsWith('```')) {

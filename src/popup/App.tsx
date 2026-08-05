@@ -28,6 +28,14 @@ function App() {
   const [openingSidePanel, setOpeningSidePanel] = useState(false);
   const [detectedFields, setDetectedFields] = useState(0);
   const [pageHint, setPageHint] = useState<string | null>(null);
+  const [fillSummary, setFillSummary] = useState<{
+    success: number;
+    skipped: number;
+    unmatched: number;
+    emptyValue: number;
+    error: number;
+    actionable: number;
+  } | null>(null);
 
   useEffect(() => {
     void loadProfile();
@@ -118,7 +126,7 @@ function App() {
     }
   };
 
-  const handleFillForm = async () => {
+  const handleFillForm = async (mode: 'full' | 'incremental' = 'full') => {
     if (!profile) {
       alert('请先设置个人信息！');
       openOptions();
@@ -136,12 +144,25 @@ function App() {
         throw new Error('请先打开招聘网站的网申表单页面，再使用一键填充');
       }
 
-      const response = await sendMessageToActiveTab(tab.id, {
+      const response = await sendMessageToActiveTab<{
+        total: number;
+        success: number;
+        skipped: number;
+        unmatched: number;
+        emptyValue: number;
+        error: number;
+      } | null>(tab.id, {
         type: 'FILL_FORM',
+        payload: { mode },
       });
 
       if (response.success) {
-        alert('表单填充成功！');
+        const data = response.data;
+        if (data) {
+          const actionable = data.unmatched + data.emptyValue + data.error;
+          setFillSummary({ ...data, actionable });
+        }
+        // 详细结果在页面右上角面板展示
       } else {
         alert('填充失败：' + (response.error || '未知错误'));
       }
@@ -149,6 +170,21 @@ function App() {
       alert(error instanceof Error ? error.message : '填充表单时出错');
     } finally {
       setFilling(false);
+    }
+  };
+
+  const handleScrollNextUnfilled = async () => {
+    try {
+      const tab = await getActiveTab();
+      if (!tab?.id) throw new Error('没有可用的当前页面');
+      const response = await sendMessageToActiveTab<{ label: string; status: string }>(tab.id, {
+        type: 'SCROLL_NEXT_UNFILLED',
+      });
+      if (!response.success) {
+        alert(response.error || '没有未填字段');
+      }
+    } catch (error) {
+      alert(error instanceof Error ? error.message : '定位失败');
     }
   };
 
@@ -366,12 +402,28 @@ function App() {
             </button>
           ) : (
             <button
-              onClick={handleFillForm}
+              onClick={() => void handleFillForm('full')}
               disabled={filling || startingAIRegion}
               className="button button-primary"
             >
               {filling ? '填充中…' : '一键填充表单'}
             </button>
+          )}
+
+          {fillSummary && (
+            <div className="page-status page-status-ok" style={{ marginTop: 0 }}>
+              <span className="page-status-dot" aria-hidden="true" />
+              <div>
+                <strong>
+                  成功 {fillSummary.success}
+                  {fillSummary.skipped ? ` · 跳过 ${fillSummary.skipped}` : ''}
+                  {fillSummary.unmatched ? ` · 未匹配 ${fillSummary.unmatched}` : ''}
+                  {fillSummary.emptyValue ? ` · 无资料 ${fillSummary.emptyValue}` : ''}
+                  {fillSummary.error ? ` · 失败 ${fillSummary.error}` : ''}
+                </strong>
+                <p>页面已按绿/黄/红标注；可「补充填写」或定位下一处未填</p>
+              </div>
+            </div>
           )}
 
           <div className="popup-action-row">
@@ -390,6 +442,25 @@ function App() {
               {startingAIRegion ? '启动中…' : 'AI 框选'}
             </button>
           </div>
+
+          {profileReady && fillSummary && fillSummary.actionable > 0 && (
+            <div className="popup-action-row">
+              <button
+                onClick={() => void handleFillForm('incremental')}
+                disabled={filling || startingAIRegion}
+                className="button button-secondary"
+              >
+                补充填写
+              </button>
+              <button
+                onClick={() => void handleScrollNextUnfilled()}
+                disabled={filling}
+                className="button button-secondary"
+              >
+                下一处未填
+              </button>
+            </div>
+          )}
 
           {profileReady && (
             <button onClick={openOptions} className="button button-settings">

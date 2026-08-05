@@ -4,6 +4,7 @@ import type {
   LanguageInfo,
   SocialAccountInfo,
 } from '../shared/types';
+import { DateSelect } from './DateSelect';
 import { sectionStyles as styles } from './sectionStyles';
 
 interface Props {
@@ -114,12 +115,10 @@ export function ExtraProfileSection({
           </div>
           <div style={styles.group}>
             <label style={styles.label}>获奖时间</label>
-            <input
-              type="text"
+            <DateSelect
               value={item.date || ''}
-              onChange={e => updateAward(index, 'date', e.target.value)}
-              style={styles.input}
-              placeholder="如 2024 或 2024-11"
+              onChange={value => updateAward(index, 'date', value)}
+              precision="day"
             />
           </div>
           <div style={styles.group}>
@@ -250,12 +249,10 @@ export function ExtraProfileSection({
           <div style={styles.row}>
             <div style={styles.group}>
               <label style={styles.label}>获得时间</label>
-              <input
-                type="text"
+              <DateSelect
                 value={item.date || ''}
-                onChange={e => updateCert(index, 'date', e.target.value)}
-                style={styles.input}
-                placeholder="如 2023-06"
+                onChange={value => updateCert(index, 'date', value)}
+                precision="day"
               />
             </div>
             <div style={styles.group}>

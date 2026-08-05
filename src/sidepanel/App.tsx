@@ -75,7 +75,7 @@ const educationFields: FieldSpec<EducationInfo>[] = [
   { key: 'startDate', label: '入学时间' },
   { key: 'endDate', label: '毕业时间' },
   { key: 'gpa', label: 'GPA / 成绩' },
-  { key: 'ranking', label: '排名' },
+  { key: 'ranking', label: '专业排名' },
 ];
 
 const experienceFields: FieldSpec<ExperienceInfo>[] = [

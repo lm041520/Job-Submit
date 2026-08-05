@@ -1,4 +1,5 @@
 import type { EducationInfo } from '../shared/types';
+import { DateSelect } from './DateSelect';
 import { sectionStyles as styles } from './sectionStyles';
 
 interface Props {
@@ -7,6 +8,17 @@ interface Props {
 }
 
 const DEGREES = ['博士', '硕士', '本科', '大专', '高中'];
+
+/** 专业排名：网申常见百分比档位 */
+const RANKING_OPTIONS = [
+  '前5%',
+  '前10%',
+  '前20%',
+  '前30%',
+  '前50%',
+  '后50%',
+  '后40%',
+];
 
 /**
  * 教育经历编辑列表。
@@ -133,22 +145,20 @@ export function EducationSection({ items, onChange }: Props) {
             </div>
             <div style={styles.group}>
               <label style={styles.label}>入学时间</label>
-              <input
-                type="text"
+              <DateSelect
                 value={item.startDate || ''}
-                onChange={e => update(index, 'startDate', e.target.value)}
-                style={styles.input}
-                placeholder="如 2024.09"
+                onChange={value => update(index, 'startDate', value)}
+                precision="day"
               />
             </div>
             <div style={styles.group}>
               <label style={styles.label}>毕业时间</label>
-              <input
-                type="text"
+              <DateSelect
                 value={item.endDate || ''}
-                onChange={e => update(index, 'endDate', e.target.value)}
-                style={styles.input}
-                placeholder="如 2027.06"
+                onChange={value => update(index, 'endDate', value)}
+                precision="day"
+                allowPresent
+                presentLabel="至今"
               />
             </div>
           </div>
@@ -165,14 +175,23 @@ export function EducationSection({ items, onChange }: Props) {
               />
             </div>
             <div style={styles.group}>
-              <label style={styles.label}>排名</label>
-              <input
-                type="text"
+              <label style={styles.label}>专业排名</label>
+              <select
                 value={item.ranking || ''}
                 onChange={e => update(index, 'ranking', e.target.value)}
                 style={styles.input}
-                placeholder="如 5/120，可留空"
-              />
+              >
+                <option value="">请选择</option>
+                {RANKING_OPTIONS.map(option => (
+                  <option key={option} value={option}>
+                    {option}
+                  </option>
+                ))}
+                {/* 兼容旧数据如 8/120，仍可显示，重新选择后会换成百分比 */}
+                {item.ranking && !RANKING_OPTIONS.includes(item.ranking) && (
+                  <option value={item.ranking}>{item.ranking}（旧）</option>
+                )}
+              </select>
             </div>
           </div>
 

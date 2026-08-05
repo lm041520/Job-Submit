@@ -1,5 +1,6 @@
 import React from 'react';
 import type { ExperienceInfo, ProjectInfo } from '../shared/types';
+import { DateSelect } from './DateSelect';
 import { sectionStyles as styles } from './sectionStyles';
 
 interface Props {
@@ -130,22 +131,20 @@ export function ExperienceSection({
             </div>
             <div style={styles.group}>
               <label style={styles.label}>开始时间</label>
-              <input
-                type="text"
+              <DateSelect
                 value={item.startDate || ''}
-                onChange={e => updateExp(index, 'startDate', e.target.value)}
-                style={styles.input}
-                placeholder="如 2026.03"
+                onChange={value => updateExp(index, 'startDate', value)}
+                precision="day"
               />
             </div>
             <div style={styles.group}>
               <label style={styles.label}>结束时间</label>
-              <input
-                type="text"
+              <DateSelect
                 value={item.endDate || ''}
-                onChange={e => updateExp(index, 'endDate', e.target.value)}
-                style={styles.input}
-                placeholder="如 2026.07 或 至今"
+                onChange={value => updateExp(index, 'endDate', value)}
+                precision="day"
+                allowPresent
+                presentLabel="至今"
               />
             </div>
           </div>
@@ -233,22 +232,20 @@ export function ExperienceSection({
           <div style={styles.row}>
             <div style={styles.group}>
               <label style={styles.label}>开始时间</label>
-              <input
-                type="text"
+              <DateSelect
                 value={item.startDate || ''}
-                onChange={e => updateProj(index, 'startDate', e.target.value)}
-                style={styles.input}
-                placeholder="如 2026.05"
+                onChange={value => updateProj(index, 'startDate', value)}
+                precision="day"
               />
             </div>
             <div style={styles.group}>
               <label style={styles.label}>结束时间</label>
-              <input
-                type="text"
+              <DateSelect
                 value={item.endDate || ''}
-                onChange={e => updateProj(index, 'endDate', e.target.value)}
-                style={styles.input}
-                placeholder="如 2026.07"
+                onChange={value => updateProj(index, 'endDate', value)}
+                precision="day"
+                allowPresent
+                presentLabel="至今"
               />
             </div>
           </div>

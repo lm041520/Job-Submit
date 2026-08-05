@@ -208,8 +208,10 @@ export type Message =
   | { type: 'PREVIEW_PROFILE_SUPPLEMENT_FROM_TEXT'; payload: { text: string } }
   /** 确认后将预览的解析结果合并写入资料 */
   | { type: 'APPLY_PROFILE_SUPPLEMENT'; payload: { parsed: ParsedResumeData } }
-  | { type: 'FILL_FORM'; payload?: null }
+  | { type: 'FILL_FORM'; payload?: { mode?: 'full' | 'incremental' } | null }
   | { type: 'DETECT_FIELDS'; payload?: null }
+  | { type: 'SCROLL_NEXT_UNFILLED'; payload?: null }
+  | { type: 'GET_FILL_SUMMARY'; payload?: null }
   | { type: 'START_AI_REGION_FILL'; payload?: null }
   | { type: 'WRITE_FOCUSED_FIELD'; payload: { tabId: number; value: string } }
   | { type: 'APPLY_FOCUSED_FIELD'; payload: { value: string } }
@@ -266,12 +268,58 @@ export interface MessageResponse<T = any> {
   error?: string;
 }
 
+/** 单字段填充结果状态（对齐牛客式可观测反馈） */
+export type FillFieldStatus =
+  | 'success'
+  | 'skipped'
+  | 'unmatched'
+  | 'emptyValue'
+  | 'error';
+
+export type ControlKind =
+  | 'native-select'
+  | 'ud-select'
+  | 'ant-select'
+  | 'el-select'
+  | 'generic-select'
+  | 'ant-date'
+  | 'el-date'
+  | 'ud-date'
+  | 'calendar-date'
+  | 'choice'
+  | 'input'
+  | 'unknown';
+
+export interface FillFieldResult {
+  status: FillFieldStatus;
+  fieldType: string;
+  label: string;
+  reason?: string;
+  expectedValue?: string;
+  actualValue?: string;
+  controlKind?: ControlKind;
+  /** 运行时挂载，供高亮/跳转；不跨进程序列化 */
+  element?: HTMLElement;
+}
+
+export interface FillFormSummary {
+  total: number;
+  success: number;
+  skipped: number;
+  unmatched: number;
+  emptyValue: number;
+  error: number;
+  results: FillFieldResult[];
+}
+
 // 表单字段检测结果
 export interface DetectedField {
-  element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+  /** 原生 input/select，或自定义 combobox/日期触发器节点 */
+  element: HTMLElement;
   fieldType: string;
   confidence: number;
   value?: string;
+  controlKind?: ControlKind;
 }
 
 // 字段类型枚举

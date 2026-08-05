@@ -57,7 +57,7 @@ export const FIELD_PATTERNS: Record<string, string[]> = {
   ],
   [FieldType.DEGREE]: [
     'degree', 'diploma', 'qualification', '学历', '学位',
-    '文凭', '教育程度', 'academicqualification'
+    '文凭', '教育程度', 'academicqualification', 'academic_degree', 'edu_degree'
   ],
   [FieldType.GPA]: [
     'gpa', 'grade', 'score', 'average', '成绩', '绩点', '平均分',
@@ -68,13 +68,15 @@ export const FIELD_PATTERNS: Record<string, string[]> = {
     '自我评价', '个人评价', '个人总结', '个人优势', '自我描述'
   ],
   [FieldType.EDUCATION_START_DATE]: [
-    '入学时间', '入学日期', '入学年月', '就读开始', '就读起始', '就读时间',
+    '入学时间', '入学日期', '入学年月', '就读开始', '就读起始', '就读时间', '起止时间',
     '教育开始时间', '教育开始日期', 'educationstart', 'educationstartdate',
-    'schoolstart', 'schoolstartdate', 'enrollment', 'enrolment', 'admissiondate'
+    'schoolstart', 'schoolstartdate', 'enrollment', 'enrolment', 'admissiondate',
+    'start_end_time', 'startendtime', 'start_end'
   ],
   [FieldType.GRADUATION_DATE]: [
     'graduation', 'graduate', '毕业时间', '毕业日期',
-    '预计毕业', '毕业年月', 'graduationdate', 'expectedgraduation'
+    '预计毕业', '毕业年月', 'graduationdate', 'expectedgraduation',
+    'end_time', 'endtime'
   ],
   [FieldType.COMPANY]: [
     'company', 'employer', 'organization', 'firm', 'corporation',
